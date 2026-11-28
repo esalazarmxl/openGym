@@ -18,11 +18,15 @@ describe('catalogue/browse', () => {
     }
   })
 
-  it('links each exercise to its JSON and its picture', () => {
+  it('links each exercise to its JSON and bundled frame picture when present', () => {
     const md = readFileSync(DIR + 'back.md', 'utf8')
-    const row = md.split('\n').find(l => /^\| \[\d+\]/.test(l))
-    const id = /^\| \[(\d+)\]\(\.\.\/exercises\/(\d+)\.json\)/.exec(row)
-    expect(id && id[1]).toBe(id && id[2])
-    expect(row).toContain(`[picture](../media/still/${id[1]}.webp)`)
+    const rows = md.split('\n').filter(l => /^\| \[\d+\]/.test(l))
+    expect(rows.length).toBeGreaterThan(10)
+    for (const row of rows.slice(0, 5)) {
+      const id = /^\| \[(\d+)\]\(\.\.\/exercises\/(\d+)\.json\)/.exec(row)
+      expect(id && id[1]).toBe(id && id[2])
+    }
+    const withPic = rows.find(r => r.includes('[picture](../media/frames/'))
+    expect(withPic).toBeTruthy()
   })
 })

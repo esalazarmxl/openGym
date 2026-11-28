@@ -64,6 +64,7 @@ import { currentConsent } from './consent.js';
 import { oidcConfig } from './oidc/config.js';
 import { createProvider } from './oidc/provider.js';
 import { oidcRoutes } from './oidc/routes.js';
+import { createLifecycleHandler, effectiveMembershipStatus, membershipGateError } from './internal-lifecycle.js';
 
 const PORT = +(process.env.PORT || 3000);
 const DATA = process.env.DATA_DIR || '/data';
@@ -112,6 +113,11 @@ const ADMIN_DATA_VIEW = /^(1|true|yes|on)$/i.test(process.env.ADMIN_DATA_VIEW ||
 // The community library (docs/dev/SHARED-LIBRARY-API.md): LIBRARY=on, off by default. SHARING=off
 // still closes it. Read once; library/config.js has every SHARE_* switch.
 const LIBRARY = libraryConfig(process.env);
+const ALLOW_MEMBER_MEDIA_UPLOADS = !/^(0|false|no|off)$/i.test(process.env.ALLOW_MEMBER_MEDIA_UPLOADS || '');
+const EMBEDDED_PWA = /^(1|true|yes|on)$/i.test(process.env.EMBEDDED_PWA || '');
+const CHECKIN_ENABLED = !/^(0|false|no|off)$/i.test(process.env.CHECKIN_ENABLED || '');
+const SEASONAL_THEMES = !/^(0|false|no|off)$/i.test(process.env.SEASONAL_THEMES || '');
+const ICS_CALENDAR = !/^(0|false|no|off)$/i.test(process.env.ICS_CALENDAR || '');
 // Sign in with an identity provider (#130, docs/SELF_HOSTING.md): on once OIDC_ISSUER and
 // OIDC_CLIENT_ID are set. OIDC_ONLY makes the provider the one way in (admins keep their passkeys).
 const OIDC = oidcConfig(process.env, { origin: ORIGIN });
@@ -665,7 +671,7 @@ setInterval(() => {
     try {
       const sum = stateSummary(user.id);
       if (wrappedYear && sum && user.wrappedPush !== wrappedYear) wrappedTick(user, sum, wrappedYear);
-      if (sum?.chk?.on) checkinTick(user, sum);
+      if (CHECKIN_ENABLED && sum?.chk?.on) checkinTick(user, sum);
       if (!sum?.rem.on) continue;
       const now = userNow(sum.rem.tz || 'UTC');
       if (!now) continue;
@@ -854,7 +860,7 @@ const clearCookie = COOKIE === LEGACY_COOKIE
 // Authorization header is the only credential the route reads, and no browser attaches one.
 // The connector's OAuth registration and token exchange (oauth.js) are called by the assistant's
 // own server: the code and verifier in the body are the credential, and no cookie is read.
-const CSRF_EXEMPT = new Set(['POST /api/oauth/register', 'POST /api/oauth/token', 'POST /api/oauth/revoke', 'POST /api/pair/redeem', 'POST /api/watch/redeem', 'POST /api/watch/box', 'POST /api/oidc/app/redeem', 'PUT /api/token/data']);
+const CSRF_EXEMPT = new Set(['POST /api/oauth/register', 'POST /api/oauth/token', 'POST /api/oauth/revoke', 'POST /api/pair/redeem', 'POST /api/watch/redeem', 'POST /api/watch/box', 'POST /api/oidc/app/redeem', 'PUT /api/token/data', 'POST /api/internal/lifecycle']);
 // The routes that answer to the credential in the body and never to a Bearer. No Bearer is the
 // credential that acts there, so none buys the shortcut below: any valid token would do, the
 // attacker's own included.
@@ -1285,7 +1291,8 @@ function auditFail(req, ev, f) {
 // API_TOKENS=off takes the routes away (404). MCP=on tells the app a /mcp endpoint is served next
 // to it (the mcp container, docs/MCP_REMOTE.md), so Settings can show its address.
 const API_TOKENS = !/^(0|false|no|off)$/i.test(process.env.API_TOKENS || '');
-const MCP_ON = /^(1|true|yes|on)$/i.test(process.env.MCP || '');
+const MCP_ON = (/^(1|true|yes|on)$/i.test(process.env.MCP || '') || /^(1|true|yes|on)$/i.test(process.env.MCP_ENABLED || ''))
+  && !/^(0|false|no|off)$/i.test(process.env.MCP_ENABLED || '');
 // Per token: reads a minute and writes an hour. A client looping on a tool meets these long
 // before the profile's devices notice it; a refused token is not counted against an address,
 // since 256 random bits are nothing to guess, and the MCP container sends every client's request
@@ -1425,7 +1432,28 @@ function loginTarget(body) {
 }
 const acctKey = u => 'acct:' + u.id;
 const passkeyCount = u => db.creds.filter(c => c.userId === u.id).length;
-const publicUser = u => ({ id: u.id, name: u.name, admin: isAdmin(u), ...(isOwner(u) ? { owner: true } : {}), ...(oidcWayIn(u) ? { oidc: true } : {}) });
+const activeTenantSummary = u => {
+  const tid = u?.activeTenantId;
+  if (!tid) return null;
+  const ctx = u.tenantContexts?.[tid] || {};
+  return {
+    tenantId: tid,
+    branding: ctx.branding || null,
+    gyms: Array.isArray(ctx.gyms) ? ctx.gyms : [],
+    trainingRoles: ctx.trainingRoles || null,
+    membershipStatus: effectiveMembershipStatus(ctx),
+    membershipExpiresAt: ctx.membershipExpiresAt || null
+  };
+};
+const publicUser = u => {
+  const at = activeTenantSummary(u);
+  return {
+    id: u.id, name: u.name, admin: isAdmin(u),
+    ...(isOwner(u) ? { owner: true } : {}),
+    ...(oidcWayIn(u) ? { oidc: true } : {}),
+    ...(at ? { activeTenant: at } : {})
+  };
+};
 // A linked provider identity is a way in while the provider is configured (and the same issuer).
 const oidcWayIn = u => !!(OIDC.enabled && u?.oidc && String(u.oidc.iss || '').replace(/\/+$/, '') === OIDC.issuer);
 // The ways in besides passkeys, for "never remove the last one".
@@ -2271,6 +2299,7 @@ const mediaRoutes = {
   'PUT /api/media/{hash}': async (req, res) => {
     const user = readSession(req);
     if (!user) { MEDIA.discard(req); return json(res, 401, { error: 'not signed in' }); }
+    if (!ALLOW_MEMBER_MEDIA_UPLOADS && !isAdmin(user)) { MEDIA.discard(req); return json(res, 403, { error: 'media uploads are disabled for members', code: 'media-uploads-disabled' }); }
     if (wrongAccount(req, user)) { MEDIA.discard(req); return json(res, 409, ACCOUNT_MISMATCH); }
     try { mediaThrottle(req, user, MEDIA_BURST); } catch (e) { MEDIA.discard(req); throw e; }
     req.allowSlowBody?.();   // a signed-in upload within its budget may take the half hour
@@ -2291,6 +2320,7 @@ const mediaRoutes = {
   'POST /api/media/missing': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!ALLOW_MEMBER_MEDIA_UPLOADS && !isAdmin(user)) return json(res, 403, { error: 'media uploads are disabled for members', code: 'media-uploads-disabled' });
     const body = await readBody(req);
     if (wrongAccount(req, user)) return json(res, 409, ACCOUNT_MISMATCH);
     const hashes = body.hashes;
@@ -2304,6 +2334,7 @@ const mediaRoutes = {
   'POST /api/media/sweep': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!ALLOW_MEMBER_MEDIA_UPLOADS && !isAdmin(user)) return json(res, 403, { error: 'media uploads are disabled for members', code: 'media-uploads-disabled' });
     await readBody(req);
     mediaThrottle(req, user, MEDIA_SWEEPS);
     const r = MEDIA.sweep(user.id, { graceMs: 0 });
@@ -2362,16 +2393,35 @@ function dataWritable() {
 // dashboard on top of it (trainers/dashboard-routes.js), sharing one guard and one sharing log.
 const NUTRITION = nutritionSourceFrom(process.env);
 const trainerNotify = createNotify({ log: shareLog, sendPush: (uid, p) => sendPush(uid, p), langOf: uid => readStateCached(uid)?.lang || 'en' });
-const trainerRolesOf = uid => {
-  const r = org.rolesOf(uid);
+const trainerRolesOf = (uid, tenantId = null) => {
+  const r = org.rolesOf(uid, tenantId);
   return { trainer: r.freeTrainer || r.staff.some(x => x.role === 'trainer' && org.activeGym(x.gymId)), lead: r.staff.some(x => x.role === 'lead' && org.activeGym(x.gymId)) };
 };
 const trainerApi = trainerRoutes({
   json, readBody, readSession, requireAdmin, isAdmin, audit, origin: ORIGIN,
   userById: id => db.users.find(u => u.id === id) || null,
   addressOf: req => limitAddress(req),
-  org, perms, log: shareLog, budgets, codeGuard, on: () => TRAINERS, notify: trainerNotify, nutrition: NUTRITION
+  org, perms, log: shareLog, budgets, codeGuard, on: () => TRAINERS, notify: trainerNotify, nutrition: NUTRITION,
+  membershipGate: membershipGateError
 });
+const handleLifecycle = createLifecycleHandler({
+  dataDir: DATA, env: process.env, db: () => db, saveDb, org, isAdmin, audit, json
+});
+const FEATURE_ENV_KEYS = [
+  'EMBEDDED_PWA', 'ALLOW_MEMBER_MEDIA_UPLOADS', 'CHECKIN_ENABLED',
+  'SEASONAL_THEMES', 'COACH_ENABLED', 'LIBRARY_ENABLED', 'ICS_CALENDAR', 'MCP_ENABLED'
+];
+const HAS_FEATURE_FLAGS = FEATURE_ENV_KEYS.some(k => String(process.env[k] || '').trim() !== '');
+const FEATURES = {
+  embeddedPwa: EMBEDDED_PWA,
+  memberMediaUploads: ALLOW_MEMBER_MEDIA_UPLOADS,
+  checkin: CHECKIN_ENABLED,
+  seasonalThemes: SEASONAL_THEMES,
+  coach: !coachConfig.COACH_DISABLED,
+  library: LIBRARY.on,
+  icsCalendar: ICS_CALENDAR,
+  mcp: MCP_ON
+};
 // OIDC (#130): its own burst budget per address, and wrong states, tokens or codes count
 // toward the same address pause the other sign-in routes use.
 const OIDC_BURST = createWindow({ max: 30, windowMs: 60000 });
@@ -2384,6 +2434,7 @@ if (OIDC.enabled) {
     inviteOnly: INVITE_ONLY, proveOwner, otherWaysIn: u => passkeyCount(u) + (passwordWayIn(u) ? 1 : 0),
     cookieValues,
     syncRoles: TRAINERS ? (uid, roles) => org.syncClaimRoles(uid, roles) : null,
+    syncTenantContext: TRAINERS ? (uid, tc) => org.syncTenantRoles(uid, { tenantId: tc.tenantId, gyms: tc.gyms, trainingRoles: tc.trainingRoles }) : null,
     throttle: req => { const a = limitAddress(req); return OIDC_BURST.take(a) || ADDR_FAILS.retryAfter('oidc|' + a); },
     strike: req => strikeAddress(req, 'oidc')
   });
@@ -2553,52 +2604,24 @@ const routes = {
   // single flag every piece of Coach UI hangs off, so an unconfigured instance is byte-for-byte
   // the app it was before the feature existed.
   'GET /api/config': async (req, res) => {
-    // The Coach block names the provider this instance is wired to — the same fact
-    // /api/coach/disclosure refuses to hand out without a session, and for the same reason: on an
-    // invite-only instance, which model this box talks to is nobody's business who has not been
-    // let in. The two flags above it are what the login screen and the pre-login boot read
-    // (invite code field, "continue without account"), so those stay public.
-    //
-    // Every Coach consumer on the client side already requires a signed-in user before it looks
-    // at this block (lib/coach.js coachAvailable), so nothing that could render loses anything.
-    //
-    // A signed-in caller always gets the key, even on an instance with no Coach, where it is
-    // null. The client caches this answer for the page load and has to know whether the copy it
-    // holds was made for a session: without the key it cannot tell "no Coach here" from "you
-    // were not signed in when you asked", and would re-ask on every sign-in on every instance
-    // that has no Coach. The key's absence is that answer.
+    const sUser = readSession(req);
     json(res, 200, {
       invite_only: INVITE_ONLY, allow_guest: ALLOW_GUEST,
-      // Whether this request came with a session GET /api/me would accept (the same check). The
-      // cookie is HttpOnly, so the app cannot look for itself: a guest's every start asked
-      // /api/me only to be told 401, which browsers print in the console as an error. With a
-      // `false` here the app does not ask. /api/me itself answers 401 as it always did: paired
-      // phones, older apps and scripts read that status.
-      signed_in: !!readSession(req),
-      // Only when on, so an instance without passwords answers exactly as it did before (#118).
+      signed_in: !!sUser,
       ...(PASSWORD_LOGIN ? { password_login: true } : {}),
-      // Scoped tokens (Settings → API tokens), and whether /mcp is served beside the app: for a
-      // signed-in profile only, which is who can make one, so a stranger's answer stays as it was.
-      ...(API_TOKENS && readSession(req) ? { api_tokens: true, ...(MCP_ON ? { mcp: true } : {}) } : {}),
-      // Public like the flags above: the sign-in screen draws its provider button from it.
+      ...(API_TOKENS && sUser ? { api_tokens: true, ...(MCP_ON ? { mcp: true } : {}) } : {}),
       ...(oidcApi ? { oidc: { label: OIDC.label, ...(OIDC.only ? { only: true } : {}) } } : {}),
-      // Public: the sign-in screen is the first thing that reads it.
       ...(DEFAULT_LANG ? { default_lang: DEFAULT_LANG } : {}),
-      // Public like the two flags above: the caps are not a secret, and the absence of the
-      // block is how the app knows this server does not take photos and videos at all.
       ...(MEDIA_ON ? { media: mediaConfig(MEDIA_LIMITS) } : {}),
-      ...(readSession(req) ? { coach: coachConfig.publicConfig() } : {}),
-      // The community library: only to a session and only with LIBRARY=on.
-      ...(LIBRARY.on && readSession(req) ? { shared: publicLibraryConfig(LIBRARY, currentConsent('library')) } : {}),
-      // Which integrations this server offers (only to a session, like the Coach block). Absent
-      // with INTEGRATIONS unset, which is how the app knows to show the server cards as off.
-      ...(readSession(req) && integrations.publicConfig() ? { integrations: integrations.publicConfig() } : {}),
-      // Trainers and studios (docs/TRAINERS.md): only to a session and only when on, so the app
-      // shows no trace of the feature anywhere else.
-      // `roles` decides whether the app shows the trainer dashboard; every route checks again anyway.
-      ...(TRAINERS && readSession(req) ? { trainers: { on: true, leadAccess: org.leadMode, roles: trainerRolesOf(readSession(req).id) } } : {})
+      ...(HAS_FEATURE_FLAGS ? { features: FEATURES } : {}),
+      ...(sUser ? { coach: coachConfig.publicConfig() } : {}),
+      ...(LIBRARY.on && sUser ? { shared: publicLibraryConfig(LIBRARY, currentConsent('library')) } : {}),
+      ...(sUser && integrations.publicConfig() ? { integrations: integrations.publicConfig() } : {}),
+      ...(TRAINERS && sUser ? { trainers: { on: true, leadAccess: org.leadMode, roles: trainerRolesOf(sUser.id, sUser.activeTenantId) } } : {})
     });
   },
+
+  'POST /api/internal/lifecycle': handleLifecycle,
 
   // A paired phone's token was minted once, at pairing, and nothing ever renewed it: after
   // SESSION_DAYS the server refused a phone that had been in use every day. The phone asks this
@@ -2998,66 +3021,68 @@ const routes = {
     ...(MCP_ON ? oauthRoutes() : {}),
 
     // The calendar feed (Settings → Integrations → Calendar feed). Session routes, like the token list.
-    'GET /api/calendar': async (req, res) => {
-      const user = readSession(req);
-      if (!user) return json(res, 401, { error: 'not signed in' });
-      json(res, 200, calView(user));
-    },
-    // { done: bool } with the feed on changes what it shows and keeps the address; `renew: true`
-    // (or no feed yet) makes a new address and ends the old.
-    'POST /api/calendar': async (req, res) => {
-      const user = readSession(req);
-      if (!user) return json(res, 401, { error: 'not signed in' });
-      const body = await readBody(req);
-      const done = body.done === true;
-      const scopes = { plans: 'view', workouts: done ? 'view' : 'off' };
-      const cur = calRow(user.id);
-      if (cur && cur.sv === (user.sv || 0) && body.renew !== true) {
-        cur.scopes = { ...cur.scopes, ...scopes };
+    ...(ICS_CALENDAR ? {
+      'GET /api/calendar': async (req, res) => {
+        const user = readSession(req);
+        if (!user) return json(res, 401, { error: 'not signed in' });
+        json(res, 200, calView(user));
+      },
+      // { done: bool } with the feed on changes what it shows and keeps the address; `renew: true`
+      // (or no feed yet) makes a new address and ends the old.
+      'POST /api/calendar': async (req, res) => {
+        const user = readSession(req);
+        if (!user) return json(res, 401, { error: 'not signed in' });
+        const body = await readBody(req);
+        const done = body.done === true;
+        const scopes = { plans: 'view', workouts: done ? 'view' : 'off' };
+        const cur = calRow(user.id);
+        if (cur && cur.sv === (user.sv || 0) && body.renew !== true) {
+          cur.scopes = { ...cur.scopes, ...scopes };
+          saveDb();
+          return json(res, 200, calView(user));
+        }
+        if (!CAL_KEY) return json(res, 503, { error: 'the server secret is missing' });
+        const gone = (db.apiTokens || []).filter(r => r && r.userId === user.id && r.kind === 'calendar').flatMap(r => revokeTokens(db, user.id, r.id));
+        let made;
+        try { made = createToken(db, user, { name: 'Calendar feed', scopes, days: 0, kind: 'calendar' }); }
+        catch (e) { if (e instanceof ScopeError) return json(res, e.status, { error: e.message, code: e.code }); throw e; }
+        made.row.seal = sealText(CAL_KEY, made.token, 'calendar:' + made.row.id);
         saveDb();
-        return json(res, 200, calView(user));
-      }
-      if (!CAL_KEY) return json(res, 503, { error: 'the server secret is missing' });
-      const gone = (db.apiTokens || []).filter(r => r && r.userId === user.id && r.kind === 'calendar').flatMap(r => revokeTokens(db, user.id, r.id));
-      let made;
-      try { made = createToken(db, user, { name: 'Calendar feed', scopes, days: 0, kind: 'calendar' }); }
-      catch (e) { if (e instanceof ScopeError) return json(res, e.status, { error: e.message, code: e.code }); throw e; }
-      made.row.seal = sealText(CAL_KEY, made.token, 'calendar:' + made.row.id);
-      saveDb();
-      audit(req, 'auth.token.create', { user, msg: made.row.name });
-      for (const r of gone) logToken(user.id, 'token.end', r);
-      logToken(user.id, 'token.create', made.row);
-      json(res, 200, calView(user));
-    },
-    'POST /api/calendar/revoke': async (req, res) => {
-      const user = readSession(req);
-      if (!user) return json(res, 401, { error: 'not signed in' });
-      const r = calRow(user.id);
-      const gone = r ? revokeTokens(db, user.id, r.id) : [];
-      if (gone.length) {
-        saveDb();
-        audit(req, 'auth.token.revoke', { user, msg: gone[0].name });
-        logToken(user.id, 'token.end', gone[0]);
-      }
-      json(res, 200, { on: false });
-    },
-    // The feed itself, for a calendar app: no cookie, no header, the token in the path.
-    'GET /api/calendar/{token}.ics': async (req, res) => {
-      const row = findToken(db, req.calToken, uid => db.users.find(u => u.id === uid) || null);
-      if (!row || row.kind !== 'calendar') {
-        auditFail(req, 'auth.token.fail', { ok: false, msg: 'token-invalid' });
-        return json(res, 404, { error: 'not found' });
-      }
-      const wait = TOKEN_READS.take(row.id);
-      if (wait) return tooMany(res, wait);
-      if (touchToken(row)) saveDb();
-      const user = db.users.find(u => u.id === row.userId);
-      const state = readStateStrict(user.id);
-      if (state === UNREADABLE) return json(res, 503, { error: 'state unreadable' });
-      const ics = buildIcs(state ? scopedState(state, row.scopes) : {}, { uid: user.id, done: row.scopes?.workouts === 'view', tz: state?.reminder?.tz, name: user.name || '' });
-      res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'private, max-age=900', 'Content-Disposition': 'inline; filename="opengym.ics"', 'X-Content-Type-Options': 'nosniff' });
-      res.end(ics);
-    },
+        audit(req, 'auth.token.create', { user, msg: made.row.name });
+        for (const r of gone) logToken(user.id, 'token.end', r);
+        logToken(user.id, 'token.create', made.row);
+        json(res, 200, calView(user));
+      },
+      'POST /api/calendar/revoke': async (req, res) => {
+        const user = readSession(req);
+        if (!user) return json(res, 401, { error: 'not signed in' });
+        const r = calRow(user.id);
+        const gone = r ? revokeTokens(db, user.id, r.id) : [];
+        if (gone.length) {
+          saveDb();
+          audit(req, 'auth.token.revoke', { user, msg: gone[0].name });
+          logToken(user.id, 'token.end', gone[0]);
+        }
+        json(res, 200, { on: false });
+      },
+      // The feed itself, for a calendar app: no cookie, no header, the token in the path.
+      'GET /api/calendar/{token}.ics': async (req, res) => {
+        const row = findToken(db, req.calToken, uid => db.users.find(u => u.id === uid) || null);
+        if (!row || row.kind !== 'calendar') {
+          auditFail(req, 'auth.token.fail', { ok: false, msg: 'token-invalid' });
+          return json(res, 404, { error: 'not found' });
+        }
+        const wait = TOKEN_READS.take(row.id);
+        if (wait) return tooMany(res, wait);
+        if (touchToken(row)) saveDb();
+        const user = db.users.find(u => u.id === row.userId);
+        const state = readStateStrict(user.id);
+        if (state === UNREADABLE) return json(res, 503, { error: 'state unreadable' });
+        const ics = buildIcs(state ? scopedState(state, row.scopes) : {}, { uid: user.id, done: row.scopes?.workouts === 'view', tz: state?.reminder?.tz, name: user.name || '' });
+        res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'private, max-age=900', 'Content-Disposition': 'inline; filename="opengym.ics"', 'X-Content-Type-Options': 'nosniff' });
+        res.end(ics);
+      },
+    } : {}),
 
     // The token's side. Whose profile, and what it may do.
     'GET /api/token/me': async (req, res) => {
@@ -3133,6 +3158,8 @@ const routes = {
   'GET /api/data': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    const gate = membershipGateError(user);
+    if (gate) return json(res, gate.status, { error: gate.error, code: gate.code });
     const state = readStateStrict(user.id);
     if (state === UNREADABLE) { console.error('state file unreadable for', user.id); return json(res, 503, { error: 'state unreadable' }); }
     notePull(user);
@@ -3177,6 +3204,8 @@ const routes = {
   'PUT /api/data': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    const gate = membershipGateError(user);
+    if (gate) return json(res, gate.status, { error: gate.error, code: gate.code });
     const body = await readBody(req);
     if (!body.state || typeof body.state !== 'object') return json(res, 400, { error: 'state required' });
     // An object with nothing of the profile in it empties the document with the counter left
@@ -3726,6 +3755,8 @@ const server = http.createServer(async (req, res) => {
   if (lc) { key = req.method + ' /api/calendar/{token}.ics'; req.calToken = lc[1]; }
   const lu = /^\/api\/admin\/users\/([A-Za-z0-9_-]{1,64})\/sharing$/.exec(url.pathname);
   if (lu) { key = req.method + ' /api/admin/users/{uid}/sharing'; req.targetUid = lu[1]; }
+  const ge = /^\/api\/gym\/([A-Za-z0-9_-]{1,64})\/equipment$/.exec(url.pathname);
+  if (ge) { key = req.method + ' /api/gym/{gymId}/equipment'; req.gymId = ge[1]; }
   const handler = routes[key];
   if (!handler) return json(res, 404, { error: 'not found' });
   if (OIDC_ONLY_SIGNUPS.has(key) && oidcOnlyRefused(res, null)) return;

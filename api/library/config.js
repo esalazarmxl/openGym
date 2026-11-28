@@ -17,7 +17,9 @@ export function libraryConfig(env = process.env) {
     const n = Number(raw);
     return Number.isFinite(n) && n >= min ? n : def;
   };
-  const on = ON.test(String(env.LIBRARY || '').trim()) && !OFF.test(String(env.SHARING || '').trim());
+  const on = (ON.test(String(env.LIBRARY || '').trim()) || ON.test(String(env.LIBRARY_ENABLED || '').trim()))
+    && !OFF.test(String(env.SHARING || '').trim())
+    && !OFF.test(String(env.LIBRARY_ENABLED || '').trim());
   const personalMedia = ON.test(String(env.SHARE_PERSONAL_MEDIA || '').trim());
   const allowed = personalMedia ? ALL_TYPES : BASE_TYPES;
   const listed = String(env.SHARE_TYPES || '').split(',').map(s => s.trim()).filter(Boolean);

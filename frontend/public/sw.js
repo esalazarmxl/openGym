@@ -40,6 +40,16 @@ const isMediaPath = p => p.includes('/exercise-media/') || p.includes('/img/') |
 // offline after an update had no ingest to run. Unstamped (a dev server, a test) it is empty.
 const LAZY = '__LAZY__'
 const lazyAssets = () => { try { const a = JSON.parse(LAZY); return Array.isArray(a) ? a : [] } catch { return [] } }
+const SELF_HOSTED_ASSETS = [
+  './fonts/inter-latin-400.woff2',
+  './fonts/inter-latin-500.woff2',
+  './fonts/inter-latin-600.woff2',
+  './fonts/inter-latin-700.woff2',
+  './fonts/outfit-latin-500.woff2',
+  './fonts/outfit-latin-600.woff2',
+  './fonts/outfit-latin-700.woff2',
+  './exercise-media/manifest.json'
+]
 
 // What the shell needs to boot without a network: index.html plus every script/style/icon it
 // references. Read from the served index.html so the list follows the build, not a hand-kept
@@ -55,7 +65,7 @@ async function precache() {
   if (!res.ok || res.redirected) throw new Error('precache: index.html ' + res.status + (res.redirected ? ' redirected' : ''))
   const html = await res.text()
   const refs = [...new Set([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(m => m[1])
-    .filter(u => /\.(?:js|css|png|svg|webmanifest|json)(?:\?|$)/.test(u) && !/^(?:https?:)?\/\//.test(u)))]
+    .filter(u => /\.(?:js|css|png|svg|woff2|webmanifest|json)(?:\?|$)/.test(u) && !/^(?:https?:)?\/\//.test(u)))]
   // The scripts and the stylesheets ARE the app. Every sub-resource used to be best-effort, so an
   // install that got index.html and lost one chunk to a flaky connection still activated, still
   // swept the build this device came from, and the next offline open was a shell with no code:
@@ -74,9 +84,14 @@ async function precache() {
     await c.put(u, r)
   }))
   await Promise.all(refs.filter(u => !code.includes(u)).map(u => c.add(u).catch(() => {})))
-  // Best effort, like the icons: a chunk missing here is fetched when it is needed, as before, and
-  // must not keep a working build from installing. Fetched by hand for the same redirect reason.
-  await Promise.all(lazyAssets().filter(u => !code.includes(u)).map(async u => {
+  // Best effort, like the icons: a chunk or self-hosted font/manifest missing here is fetched when
+  // it is needed, and must not keep a working build from installing. Extra assets only run in
+  // stamped builds so unstamped test/dev workers keep fetching only index.html refs.
+  const bestEffort = [...new Set([
+    ...lazyAssets(),
+    ...(CACHE !== 'opengym-rt-__BUILD__' ? SELF_HOSTED_ASSETS : []),
+  ])].filter(u => !code.includes(u))
+  await Promise.all(bestEffort.map(async u => {
     try {
       const r = await fetch(u, { cache: 'no-cache' })
       if (r.ok && !r.redirected) await c.put(u, r)

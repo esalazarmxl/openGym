@@ -19,7 +19,7 @@ export const KIT_LABELS = { ...KIT_NAMES, bodyweight: 'No equipment' }
 export const FOCUS_LABELS = { ...GROUP_NAMES, balanced: 'Balanced' }
 export const LEN_LABELS = { 30: 'Up to 30 min', 45: 'Up to 45 min', 60: 'Up to an hour', 61: 'Over an hour' }
 
-export const MEDIA_NOTICE = 'Exercise pictures © Aliaksandr Makatserchyk, Gym visual, gymvisual.com. Media licensed for use in openGym only; see'
+export const MEDIA_NOTICE = 'Exercise photographs from free-exercise-db (Unlicense / Public Domain); see'
 
 /** The exercise name a routine in `lang` shows: the catalogue's translation, else English. */
 export const nameIn = (id, lang, cat, names) => (lang !== 'en' && names[id]?.[lang]) || cap(cat.get(id)?.n || id)
@@ -142,8 +142,8 @@ export const listRecord = r => ({
   src: r.source, ex: r.facts.ids, sn: r.sessions.map(s => s.name)
 })
 
-export function listPage(ctx, routines) {
-  const cards = routines.map(r => card(ctx, r)).join('\n')
+export function listPage(ctx, routines, mediaFiles = {}) {
+  const cards = routines.map(r => card(ctx, r, mediaFiles)).join('\n')
   const data = routines.map(listRecord)
   const opts = listOptions(routines)
   const chips = (name, labels, type = 'checkbox') => opts[name].map(v => `<label class="chip"><input type="${type}" name="${name}" value="${esc(v)}"><span>${esc(labels[v] ?? v)}<b class="ct" data-ct aria-hidden="true"></b></span></label>`).join('')
@@ -259,13 +259,13 @@ ${cards}
 }
 
 /** Exercise stills as small tiles: they are drawn on white, so they sit on a light tile on purpose. */
-const stills = (ctx, ids, max) => {
-  const shown = ids.slice(0, max)
+const stills = (ctx, ids, max, mediaFiles = {}) => {
+  const shown = ids.filter(id => mediaFiles[id]).slice(0, max)
   const more = ids.length - shown.length
-  return `<span class="rc-stills" aria-hidden="true">${shown.map(id => `<span class="still"><img src="${ctx.base}media/${id}.webp" alt="" width="180" height="180" loading="lazy" decoding="async"></span>`).join('')}${more > 0 ? `<span class="still extra">+${more}</span>` : ''}</span>`
+  return `<span class="rc-stills" aria-hidden="true">${shown.map(id => `<span class="still"><img src="${ctx.base}media/${mediaFiles[id]}" alt="" width="180" height="180" loading="lazy" decoding="async"></span>`).join('')}${more > 0 ? `<span class="still extra">+${more}</span>` : ''}</span>`
 }
 
-function card(ctx, r) {
+function card(ctx, r, mediaFiles = {}) {
   const f = r.facts
   return `<li class="rc" data-slug="${esc(r.slug)}">
   <a class="rc-link" href="${ctx.base}${esc(r.slug)}/">
@@ -281,7 +281,7 @@ function card(ctx, r) {
       ${weekCells(r)}
     </span>
     <span class="rc-foot">
-      ${stills(ctx, f.ids, 4)}
+      ${stills(ctx, f.ids, 4, mediaFiles)}
       <span class="rc-kit">${esc(kitLine(f))}</span>
     </span>
     <span class="rc-hit" data-hit hidden></span>
@@ -292,7 +292,7 @@ function card(ctx, r) {
 
 /* ------------------------------- one routine ------------------------------- */
 
-export function routinePage(ctx, r, { cat, names, links, related = [] }) {
+export function routinePage(ctx, r, { cat, names, links, related = [], mediaFiles = {} }) {
   const f = r.facts
   const lang = r.language
   const max = Math.max(...Object.values(f.volume), 1)
@@ -309,7 +309,7 @@ export function routinePage(ctx, r, { cat, names, links, related = [] }) {
       ${s.note ? `<p class="rt-daynote" lang="${esc(lang)}">${esc(s.note)}</p>` : ''}
       <ol class="rt-ex">${s.exercises.map(x => `
         <li>
-          <span class="still"><img src="${ctx.base}media/${x.id}.webp" alt="" width="180" height="180" loading="lazy" decoding="async"></span>
+          ${mediaFiles[x.id] ? `<span class="still"><img src="${ctx.base}media/${mediaFiles[x.id]}" alt="" width="180" height="180" loading="lazy" decoding="async"></span>` : '<span class="still"></span>'}
           <span class="rt-exbody">
             <span class="n" lang="${esc(lang === 'en' || names[x.id]?.[lang] ? lang : 'en')}">${esc(nameIn(x.id, lang, cat, names))}</span>
             <span class="p"><b>${esc(prescription(x))}</b> ${x.sec ? 'hold' : 'reps'}${x.rest != null ? `<span class="rest">rest ${esc(clock(x.rest))}</span>` : ''}</span>

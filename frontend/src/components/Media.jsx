@@ -11,6 +11,7 @@ import { youtubeId, youtubeLinks } from '../lib/youtube.js'
 import { useAnimSources } from './Animations.jsx'
 import { OwnMediaFlip } from './OwnExerciseMedia.jsx'
 import { exMediaOf } from '../lib/ex-media.js'
+import { useMediaManifest, getExerciseFrames } from '../lib/media-manifest.js'
 
 // Your own photo or video on this built-in exercise (lib/ex-media.js), or null. The raw entry is
 // selected, then read, so the store hands back the same value until it changes.
@@ -57,6 +58,19 @@ function BuiltinMedia({ ex, id, compact, minimizable, sayAs }) {
   const gifSize = useStore(s => s.S.gifSize)
   const body = useStore(s => figureOf(s.S))
   const update = useStore(s => s.update)
+  const manifest = useMediaManifest()
+  const manifestReady = manifest !== null
+  const framesMode = manifest?.mode === 'frames'
+  const frames = framesMode ? getExerciseFrames(manifest, ex) : []
+  const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const [frameIdx, setFrameIdx] = useState(0)
+  useEffect(() => { setFrameIdx(0) }, [ex?.id])
+  useEffect(() => {
+    if (!framesMode || frames.length < 2 || !playing || reducedMotion || failed != null) return
+    const tm = setInterval(() => setFrameIdx(i => (i === 0 ? 1 : 0)), 1200)
+    return () => clearInterval(tm)
+  }, [framesMode, frames.length, playing, reducedMotion, failed])
   // In the store apps the animation may come from a downloaded pack at the chosen quality
   // (Settings → Animation quality, components/Animations.jsx): the sources are the best file
   // first and the built-in one last, and one that will not load hands over to the next before the
@@ -66,12 +80,67 @@ function BuiltinMedia({ ex, id, compact, minimizable, sayAs }) {
   const [tried, setTried] = useState({ key: sourcesKey, i: 0 })
   const at = tried.key === sourcesKey ? tried.i : 0
   const gif = anim.sources[Math.min(at, Math.max(0, anim.sources.length - 1))] || gifSrc(ex, body)
-  const clip = ex.gif && isVideoSrc(gif) ? gif : null
+  const clip = !framesMode && ex.gif && isVideoSrc(gif) ? gif : null
   const clipSrc = useClipInMemory(clip)
-  if (!ex.gif) return null
+  if (!manifestReady) {
+    if (minimizable && gifSize === 'off') return null
+    return (
+      <div className={'exmedia broken' + (compact ? ' compact' : '') + (minimizable && gifSize === 'mini' ? ' mini' : '')} id={id}>
+        <div className="exmedia-x"><Icon name="dumbbell" /></div>
+      </div>
+    )
+  }
+  if (!framesMode && !ex.gif) return null
   if (minimizable && gifSize === 'off') return null
   const mini = minimizable && gifSize === 'mini'
   const toggleSize = e => { e.stopPropagation(); update(s => { s.gifSize = mini ? 'full' : 'mini' }) }
+
+  if (framesMode) {
+    const unbundled = frames.length === 0
+    const broken = unbundled || failed === 'all'
+    const canTogglePlay = frames.length >= 2 && !reducedMotion && !broken
+    const activeIdx = reducedMotion || !playing ? 0 : frameIdx
+    const onFrameTap = () => {
+      if (failed) { setFailed(null); setPlaying(true); setFrameIdx(0); return }
+      if (canTogglePlay) setPlaying(p => !p)
+    }
+    return (
+      <div className={'exmedia' + (compact ? ' compact' : '') + (mini ? ' mini' : '') + (broken ? ' broken' : '')} id={id} onClick={onFrameTap}>
+        {broken
+          ? <div className="exmedia-x"><Icon name="dumbbell" /></div>
+          : frames.length === 1
+            ? <img decoding="async" draggable={false} src={frames[0]} alt={exerciseNameFor(ex)} onError={() => setFailed('all')} />
+            : (
+              <div className="exmedia-stage">
+                {frames.slice(0, 2).map((src, idx) => (
+                  <img
+                    key={src}
+                    decoding="async"
+                    draggable={false}
+                    src={src}
+                    alt={idx === 0 ? exerciseNameFor(ex) : ''}
+                    aria-hidden={idx === 1 || undefined}
+                    className="exmedia-frame"
+                    style={{ opacity: activeIdx === idx ? 1 : 0 }}
+                    onError={() => setFailed('all')}
+                  />
+                ))}
+              </div>
+            )}
+        {minimizable && (
+          <button className="giftoggle" aria-label={nameIn(sayAs || exerciseNameText(ex), mini ? t('Expand') : t('Minimize'))} onClick={toggleSize}>
+            <Icon name={mini ? 'expand' : 'minimize'} />{mini ? t('Expand') : t('Minimize')}
+          </button>
+        )}
+        {!mini && canTogglePlay && (
+          <span className="gifhint">
+            <Icon name={playing ? 'pause' : 'play'} />{playing ? t('tap to pause') : t('tap to play')}
+          </span>
+        )}
+      </div>
+    )
+  }
+
   const showGif = playing && failed == null && !anim.still
   const onError = () => {
     if (showGif && at < anim.sources.length - 1) { setTried({ key: sourcesKey, i: at + 1 }); return }
@@ -199,8 +268,12 @@ export function Thumb(p) {
   return isCustomEx(p.ex) ? <CustomThumb {...p} /> : <BuiltinThumb {...p} />
 }
 function BuiltinThumb({ ex }) {
+  const manifest = useMediaManifest()
+  if (manifest === null) return <div className="thumb thumb-x"><Icon name="dumbbell" /></div>
+  const framesMode = manifest?.mode === 'frames'
+  const frames = framesMode ? getExerciseFrames(manifest, ex) : []
   const body = useStore(s => figureOf(s.S))
-  const src = ex.img ? imgSrc(ex, body) : null
+  const src = framesMode ? (frames[0] || null) : (ex.img ? imgSrc(ex, body) : null)
   const [broken, setBroken] = useState(null)
   if (!src || broken === src) return <div className="thumb thumb-x"><Icon name="dumbbell" /></div>
   return <img className="thumb" loading="lazy" decoding="async" draggable={false} src={src} alt="" onError={() => setBroken(src)} />

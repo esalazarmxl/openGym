@@ -128,28 +128,40 @@ function cleanSet(s) {
   }
   return o;
 }
-const byOf = b => (b && typeof b === 'object' && b.kind === 'trainer' ? { kind: 'trainer', id: str(b.id, 64), name: str(b.name, 60), at: num(b.at) } : null);
+const actorAllow = allowedActorIds => (allowedActorIds instanceof Set ? allowedActorIds : Array.isArray(allowedActorIds) ? new Set(allowedActorIds) : null);
+const byOf = (b, allow) => {
+  if (!b || typeof b !== 'object' || b.kind !== 'trainer') return null;
+  const id = str(b.id, 64);
+  if (allow && !allow.has(id)) return null;
+  return { kind: 'trainer', id, name: str(b.name, 60), at: num(b.at) };
+};
 /** A workout without media, photos and (unless notes are shared) notes. */
-export function cleanWorkout(w, { notes = false } = {}) {
+export function cleanWorkout(w, { notes = false, allowedActorIds = null } = {}) {
+  const allow = actorAllow(allowedActorIds);
   const entries = entriesOf(w).map(e => ({
     id: e.id, sets: e.sets.map(cleanSet),
     ...(e.topW ? { topW: e.topW } : {}), ...(e.sg ? { sg: e.sg } : {}),
     ...(notes && typeof e.note === 'string' && e.note ? { note: str(e.note, 500) } : {}),
   }));
-  const by = byOf(w._by);
+  const by = byOf(w._by, allow);
+  const edit = byOf(w._edit, allow);
   return {
     id: w.id ?? `${w.d}|${w.start}`, d: w.d, start: num(w.start) || null, end: num(w.end) || null, name: str(w.name, 80),
     routineId: w.routineId ?? null, entries, prs: Array.isArray(w.prs) ? w.prs.map(String).slice(0, 40) : [],
     volume: workoutVolume(w), sets: workoutSets(w), mins: minutes(w),
     ...(notes && typeof w.note === 'string' && w.note ? { note: str(w.note, 1000) } : {}),
-    ...(by ? { _by: by } : {}), ...(byOf(w._edit) ? { _edit: byOf(w._edit) } : {}),
+    ...(by ? { _by: by } : {}), ...(edit ? { _edit: edit } : {}),
   };
 }
 
 const ROUTINE_DROP = new Set(['photo', 'photos', 'media', 'video', 'img', 'sound', 'sounds', '_f', '_u']);
-function cleanRoutine(r) {
+function cleanRoutine(r, allow = null) {
   const o = {};
-  for (const [k, v] of Object.entries(r)) if (!ROUTINE_DROP.has(k)) o[k] = v;
+  for (const [k, v] of Object.entries(r)) {
+    if (ROUTINE_DROP.has(k)) continue;
+    if ((k === '_by' || k === '_edit') && allow && v && typeof v === 'object' && v.kind === 'trainer' && !allow.has(str(v.id, 64))) continue;
+    o[k] = v;
+  }
   o.ex = records(r.ex).map(e => { const x = {}; for (const [k, v] of Object.entries(e)) if (!ROUTINE_DROP.has(k)) x[k] = v; return x; });
   return o;
 }
@@ -225,7 +237,8 @@ export function progressPhotos(S) {
  * The member detail. `opts.before` pages the workouts (an ISO date, exclusive), `opts.limit` caps
  * them (default 20). Every key in the answer is one category; `shared` lists them.
  */
-export function project(S, levels, { today, before = null, limit = 20, nutrition = null } = {}) {
+export function project(S, levels, { today, before = null, limit = 20, nutrition = null, allowedActorIds = null } = {}) {
+  const allow = actorAllow(allowedActorIds);
   const out = { shared: Object.keys(levels || {}).filter(c => on(levels, c)), unit: S?.unit === 'lb' ? 'lb' : 'kg' };
   if (!S || typeof S !== 'object') return out;
   const exIds = new Set();
@@ -234,12 +247,12 @@ export function project(S, levels, { today, before = null, limit = 20, nutrition
     const all = dated(S).filter(w => !before || w.d < before);
     const page = all.slice(0, Math.max(1, Math.min(100, limit)));
     const notes = on(levels, 'notes');
-    out.workouts = { list: page.map(w => cleanWorkout(w, { notes })), next: all.length > page.length ? page[page.length - 1].d : null };
+    out.workouts = { list: page.map(w => cleanWorkout(w, { notes, allowedActorIds: allow })), next: all.length > page.length ? page[page.length - 1].d : null };
     for (const w of page) for (const e of records(w.entries)) exIds.add(e.id);
     for (const l of out.metrics?.stats?.lifts || []) exIds.add(l.id);
   }
   if (on(levels, 'plans')) {
-    const routines = records(S.routines).filter(r => r.id != null).map(cleanRoutine);
+    const routines = records(S.routines).filter(r => r.id != null).map(r => cleanRoutine(r, allow));
     for (const r of routines) for (const e of r.ex) exIds.add(e.id);
     const horizon = addDays(today, 28);
     const dayPlan = {};
@@ -253,7 +266,7 @@ export function project(S, levels, { today, before = null, limit = 20, nutrition
   if (on(levels, 'bodyweight')) {
     out.bodyweight = {
       entries: records(S.bodyweight).filter(e => isISO(e.d)).sort((a, b) => (a.d < b.d ? -1 : 1)).slice(-400)
-        .map(e => ({ d: e.d, w: num(e.w), ...(byOf(e._by) ? { _by: byOf(e._by) } : {}) })),
+        .map(e => { const b = byOf(e._by, allow); return { d: e.d, w: num(e.w), ...(b ? { _by: b } : {}) }; }),
       ...(num(S.targetW) ? { targetW: num(S.targetW) } : {}), ...(S.rateGoal && typeof S.rateGoal === 'object' ? { rateGoal: S.rateGoal } : {}),
     };
   }

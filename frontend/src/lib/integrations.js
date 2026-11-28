@@ -170,6 +170,7 @@ export function cardState(id, ctx) {
       return { status: 'connected', action: 'manage' }
     }
     case 'calendar':
+      if (ctx.icsCalendar === false) return null
       // A private address your server serves (api/integrations/calendar.js), on its token system.
       if (ctx.demo || !ctx.user) return { status: 'server', action: null }
       if (!ctx.tokens) return null
@@ -178,6 +179,7 @@ export function cardState(id, ctx) {
       if (ctx.mobile) return { status: ctx.coachMode ? 'connected' : 'off', action: ctx.coachMode ? 'manage' : 'connect' }
       return ctx.coach ? { status: 'connected', action: 'open' } : null
     case 'mcp':
+      if (ctx.mcp === false) return null
       if (ctx.demo || !ctx.user) return { status: 'server', action: null }
       return { status: null, action: 'open' }
     case 'opennutrition': {

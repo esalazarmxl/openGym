@@ -367,6 +367,21 @@ paths:
                     properties:
                       providers: { type: array, items: { type: string }, example: [webhook] }
                       lan: { type: boolean, const: true }
+                  features:
+                    type: object
+                    description: >-
+                      Present when deployment feature flags (`EMBEDDED_PWA`, `ALLOW_MEMBER_MEDIA_UPLOADS`,
+                      `CHECKIN_ENABLED`, `SEASONAL_THEMES`, `COACH_ENABLED`, `LIBRARY_ENABLED`,
+                      `ICS_CALENDAR`, `MCP_ENABLED`) are configured.
+                    properties:
+                      embeddedPwa: { type: boolean }
+                      memberMediaUploads: { type: boolean }
+                      checkin: { type: boolean }
+                      seasonalThemes: { type: boolean }
+                      coach: { type: boolean }
+                      library: { type: boolean }
+                      icsCalendar: { type: boolean }
+                      mcp: { type: boolean }
               examples:
                 anonymous: { value: { invite_only: true, allow_guest: false } }
                 signedInNoCoach: { value: { invite_only: true, allow_guest: false, coach: null } }
@@ -662,6 +677,8 @@ paths:
         - { name: return, in: query, schema: { type: string, enum: ['opengym://oidc'] } }
         - { name: challenge, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
         - { name: astate, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' } }
+        - { name: view, in: query, schema: { type: string, enum: ['', 'trainer', 'settings/equipment', 'admin'] }, description: 'Allowlisted post-login hash route (`#/<view>`).' }
+        - { name: return_hash, in: query, schema: { type: string, enum: ['', 'trainer', 'settings/equipment', 'admin'] }, description: 'Alias for `view`.' }
       responses:
         '302':
           description: >-
@@ -5644,6 +5661,143 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/gym/{gymId}/equipment:
+    get:
+      tags: [trainers]
+      operationId: getGymEquipment
+      summary: 'Get canonical gym equipment profile'
+      description: >-
+        Returns the branch equipment inventory for `(tenantId, gymId)`. Accessible to active
+        `lead`, `trainer`, or `member` users in `(tenantId, gymId)` and instance admins.
+        Returns `404` for cross-tenant or non-member callers.
+      parameters:
+        - { name: gymId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Canonical gym equipment profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GymEquipmentProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Membership suspended or expired (`membership-suspended`, `membership-expired`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Not found, cross-tenant, non-member, or `trainers-off`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Over the account budget (`rate-limited`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    put:
+      tags: [trainers]
+      operationId: putGymEquipment
+      summary: 'Update canonical gym equipment profile'
+      description: >-
+        Updates the branch equipment inventory for `(tenantId, gymId)`. Accessible only to an
+        active `lead` with `canManageEquipment: true` in `(tenantId, gymId)` or an instance
+        admin. Returns `403` for `trainer` or `member` in the same gym and `404` cross-tenant.
+      parameters:
+        - { name: gymId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GymEquipmentProfile' }
+      responses:
+        '200':
+          description: Saved gym equipment profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GymEquipmentProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller lacks `canManageEquipment` permission in this gym, or membership is suspended/expired.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Not found, cross-tenant, non-member, or `trainers-off`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Over the account budget (`rate-limited`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/internal/lifecycle:
+    post:
+      tags: [meta]
+      operationId: internalLifecycle
+      summary: 'Authenticated tenant lifecycle webhook'
+      description: |
+        Server-to-server webhook for immediate membership status changes, role/gym updates,
+        member offboarding, and organization offboarding.
+
+        Authenticated via HMAC-SHA256 (`TRAINING_LIFECYCLE_HMAC_SECRET`) over
+        `${timestamp}.${eventId}.${rawBody}` using headers `X-Training-Event-Id`,
+        `X-Training-Timestamp` (±300s replay window), and `X-Training-Signature`
+        (`sha256=<hex>`). Event IDs are deduplicated persistently for at least 48 hours.
+        Personal training state (`state-<uid>.json`) is preserved across all lifecycle events.
+      security: []
+      parameters:
+        - { name: X-Training-Event-Id, in: header, required: true, schema: { type: string }, description: 'Idempotency key (e.g. UUID v4).' }
+        - { name: X-Training-Timestamp, in: header, required: true, schema: { type: integer }, description: 'Unix epoch seconds (±300s window).' }
+        - { name: X-Training-Signature, in: header, required: true, schema: { type: string }, description: 'HMAC-SHA256 signature as sha256=<hex>.' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, tenantId]
+              properties:
+                type:
+                  type: string
+                  enum: [member.suspended, member.expired, member.reactivated, member.offboarded, user.role_or_gym_changed, organization.offboarded]
+                tenantId: { type: string }
+                sub: { type: string }
+                gyms: { type: array, items: { type: object } }
+                trainingRoles: { type: object }
+                tenantBranding: { type: object }
+                membershipStatus: { type: string, enum: [active, staff_exempt, expired, suspended] }
+                membershipExpiresAt: { type: ['string', 'null'] }
+      responses:
+        '200':
+          description: Event processed or deduplicated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  duplicate: { type: boolean }
+                  eventId: { type: string }
+                  type: { type: string }
+                  handled: { type: boolean }
+        '400':
+          description: Invalid JSON or missing required fields.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: Missing, stale, or invalid HMAC signature.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: '`TRAINING_LIFECYCLE_HMAC_SECRET` is not configured.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /api/sharing/inbox:
     get:
       tags: [trainers]
@@ -6368,7 +6522,34 @@ components:
         owner: { type: boolean, description: Present (true) only for the instance owner. }
         admin: { type: boolean }
         oidc: { type: boolean, description: Present (true) when the profile is linked to the configured identity provider. }
+        activeTenant:
+          type: object
+          description: Active multi-tenant context summary when signed in via a tenant-scoped identity provider.
+          properties:
+            tenantId: { type: string }
+            branding: { type: ['object', 'null'] }
+            gyms: { type: array, items: { type: object } }
+            trainingRoles: { type: ['object', 'null'] }
+            membershipStatus: { type: string, enum: [active, staff_exempt, expired, suspended] }
+            membershipExpiresAt: { type: ['string', 'null'] }
       example: { id: "Zk3q9XyPbA2LmN0v", name: "Ada", admin: false }
+
+    GymEquipmentProfile:
+      type: object
+      description: Canonical equipment inventory for a gym branch within a tenant.
+      properties:
+        gymId: { type: string }
+        tenantId: { type: ['string', 'null'] }
+        accV: { type: integer }
+        equipment: { type: array, items: { type: string } }
+        machines: { type: array, items: { type: string } }
+        kit: { type: array, items: { type: string } }
+        barDefaults: { type: object }
+        plates: { type: object }
+        dumbbells: { type: object }
+        stackWeights: { type: object }
+        updatedAt: { type: ['string', 'null'] }
+        updatedBy: { type: ['string', 'null'] }
 
     # ------------------------------------------------------------------ WebAuthn
     # These mirror @simplewebauthn/server v13's JSON shapes (themselves the W3C

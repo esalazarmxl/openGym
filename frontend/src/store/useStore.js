@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { unlink as unlinkNutrition } from '../lib/sister-nutrition.js'
 import { api, setRemoteAuth } from '../lib/api.js'
+import { setMembershipBlockHandler } from '../lib/membership-events.js'
+import { applyTenantBranding, clearTenantContext, isMembershipBlockedOffline, loadTenantContext, saveTenantContext } from '../lib/tenant-theme.js'
 import { localTZ } from '../lib/format.js'
 import { t } from '../lib/i18n.js'
 import { registerCustom, healCustomEx } from '../lib/exercises.js'
@@ -1111,6 +1113,8 @@ export const useStore = create((set, get) => {
     localStorage.removeItem(KEY)
     localStorage.removeItem('gym_owner_name')
     localStorage.removeItem('gym_owner')
+    clearTenantContext()
+    set({ membershipBlocked: null })
     seenOwner = null   // a guest's tab now: it joins what other signed-out tabs save (as setUser)
     handedOver = false
     // Signed out, this device is nobody's: the sign-in screen is in the instance's language.
@@ -1514,6 +1518,7 @@ export const useStore = create((set, get) => {
        hangs off it via coachAvailable(), so an unconfigured instance renders exactly what it
        always did, and a configured one is the only place any of it appears. */
     config: null,
+    membershipBlocked: null,
     needsMobileOnboarding: false,   // mobile build only — set true by boot() on a genuine first launch
     // Mobile build only: the first-start permission steps (views/PermissionSteps.jsx) are due.
     // Set when that first launch's choice is made; never persisted, the steps keep their own
@@ -1760,6 +1765,7 @@ export const useStore = create((set, get) => {
     // fetch — the login screen and boot both read it, so it is fetched once and cached here
     // rather than by each screen that happens to need it.
     config: null,
+    membershipBlocked: null,
     async loadConfig() {
       if (get().config) return get().config
       return get().refreshConfig()
@@ -1848,7 +1854,19 @@ export const useStore = create((set, get) => {
         // session and is already the right answer, Coach or no Coach.
         if (get().config && !('coach' in get().config)) get().refreshConfig()
       } else { rejoined = false; adoptHold = false; localStorage.removeItem('gym_user') }
-      set({ user: u })
+      let nextBlocked = null
+      if (u) {
+        if (u.activeTenant) {
+          const tCtx = saveTenantContext(u.activeTenant)
+          applyTenantBranding(tCtx?.branding)
+          if (isMembershipBlockedOffline(tCtx)) {
+            nextBlocked = (tCtx.membershipStatus || 'expired').toLowerCase()
+          }
+        } else {
+          clearTenantContext()
+        }
+      }
+      set({ user: u, ...(u ? { membershipBlocked: nextBlocked } : {}) })
       // Another account, or none: what is in flight was for the previous one (GHSA-656w-p99j-x8hf).
       if ((u?.id ?? null) !== was) newSession()
       setSync({ held: adoptHold })
@@ -2163,6 +2181,14 @@ export const useStore = create((set, get) => {
 
     // Boot: ask the server who we are, then pull.
     async boot() {
+      setMembershipBlockHandler(code => {
+        set({ membershipBlocked: code === 'membership-suspended' ? 'suspended' : 'expired' })
+      })
+      const cachedTenant = loadTenantContext()
+      if (cachedTenant?.branding) applyTenantBranding(cachedTenant.branding)
+      if (isMembershipBlockedOffline(cachedTenant)) {
+        set({ membershipBlocked: (cachedTenant.membershipStatus || 'expired').toLowerCase() })
+      }
       // Mobile build: no backend by default — restore from the file mirror (the durable copy;
       // localStorage may have been evicted since the last run) and go straight in. Unless this
       // device was paired to a server ("connect to my server" mode, lib/remote.js), in which
@@ -2277,6 +2303,11 @@ export const useStore = create((set, get) => {
         const me = await api('/api/me')
         if (!me.user?.id) throw Object.assign(new Error('no user'), { status: 200, code: 'bad-response' })
         get().setUser(me.user, arrived ? { adopt: true } : undefined)
+        if (me.user.activeTenant?.gyms?.length && !isMembershipBlockedOffline(me.user.activeTenant)) {
+          import('../lib/gym-equipment-sync.js')
+            .then(m => m.syncPrimaryGymEquipment({ user: me.user, update: get().update }))
+            .catch(() => {})
+        }
         if (arrived) {
           finishBoot()
           const { askAddDeviceData } = await import('../sheets.jsx')
@@ -2313,6 +2344,8 @@ export const useStore = create((set, get) => {
           const kept = !!get().user || (!get().isGuest() && !!localStorage.getItem('gym_owner') && owes())
           get().setUser(null)
           if (kept) failed(e, { pending: owes() })
+        } else if (e.status === 403 && (e.data?.code === 'membership-expired' || e.data?.code === 'membership-suspended')) {
+          set({ membershipBlocked: e.data.code === 'membership-suspended' ? 'suspended' : 'expired' })
         }
         // Started without a network (a home-screen app reopened in the gym's basement), or
         // behind a proxy answering for the server: keep the signed-in copy and say so from the

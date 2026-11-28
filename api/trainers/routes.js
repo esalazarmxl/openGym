@@ -10,12 +10,14 @@ import { currentConsent, consentCurrent } from '../consent.js';
 const text = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, '').trim().slice(0, n) : '');
 const idOf = v => (typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : null);
 
-export function trainerRoutes({ json, readBody, readSession, requireAdmin, userById, isAdmin, audit, addressOf, org, perms, log, budgets, codeGuard, on, origin, notify, nutrition }) {
+export function trainerRoutes({ json, readBody, readSession, requireAdmin, userById, isAdmin, audit, addressOf, org, perms, log, budgets, codeGuard, on, origin, notify, nutrition, membershipGate = null }) {
   // Everything below runs only with TRAINERS on and a session; refusals the store throws are the caller's to read.
   const guard = (budget, fn) => async (req, res) => {
     if (!on()) return json(res, 404, { error: 'trainers are off on this server', code: 'trainers-off' });
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    const blocked = membershipGate ? membershipGate(user) : null;
+    if (blocked) return json(res, blocked.status, { error: blocked.error, code: blocked.code });
     const wait = budgets.take(budget, user.id);
     if (wait) return json(res, 429, { error: 'slow down a little', code: 'rate-limited', retryAfter: wait }, { 'Retry-After': String(wait) });
     try { await fn(req, res, user); }
@@ -224,8 +226,10 @@ export function trainerRoutes({ json, readBody, readSession, requireAdmin, userB
     // The trainer's own overview: roles, live codes, requests waiting, connected members and what
     // each one shares. Never any member data: that is the dashboard's projection (later).
     'GET /api/trainer': guard('trainer.list', async (req, res, user) => {
-      const roles = org.rolesOf(user.id);
-      const mine = org.get().grants.filter(g => g.kind === 'trainer' && g.granteeId === user.id && g.status !== 'ended');
+      const tid = user.activeTenantId || null;
+      const inTenant = g => !tid || (g.tenantId || (g.gymId ? org.gym(g.gymId)?.tenantId || null : null)) === tid;
+      const roles = org.rolesOf(user.id, tid);
+      const mine = org.get().grants.filter(g => g.kind === 'trainer' && g.granteeId === user.id && g.status !== 'ended' && inTenant(g));
       const requests = mine.filter(g => g.status === 'pending' && userById(g.memberId) && !userById(g.memberId).disabled)
         .map(g => ({ id: g.id, member: person(g.memberId), gym: g.gymId ? { id: g.gymId, name: org.gym(g.gymId)?.name || '' } : null, scopes: g.scopes, created: g.created }));
       const members = mine.filter(g => g.status === 'active').map(g => {

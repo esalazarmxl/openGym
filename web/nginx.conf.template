@@ -25,17 +25,32 @@ server {
     absolute_redirect off;
 
     # Sent on every response below. NOTE: an `add_header` inside a location replaces the whole
-    # inherited set rather than adding to it, so the two locations further down that set their
-    # own Cache-Control have to repeat these. The Content-Security-Policy is CONTENT_SECURITY_POLICY
-    # (default in web/Dockerfile): scripts only from this origin plus the one inline script in
-    # index.html, by its hash, so an injected <script> or handler does not run, and frames only from
-    # youtube-nocookie.com (an exercise's video, after a tap). Referrer-Policy stays same-origin: the
-    # player asks for the origin as its referrer itself (YouTubeVideo.jsx). TLS and HSTS stay
-    # the reverse proxy's job (see SECURITY.md).
-    add_header X-Frame-Options "DENY" always;
+    # inherited set rather than adding to it, so locations further down that set their own
+    # Cache-Control or Cross-Origin-Resource-Policy repeat these. The Content-Security-Policy is
+    # CONTENT_SECURITY_POLICY (default in web/Dockerfile): scripts only from this origin plus the
+    # one inline script in index.html, by its hash, so an injected <script> or handler does not
+    # run, and frames only from youtube-nocookie.com (an exercise's video, after a tap).
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "same-origin" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
     add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
+
+    # Block internal lifecycle/webhook endpoints from ever being exposed through web ingress.
+    # Placed ahead of ${BASE_PATH}/api/ so longest-prefix ^~ wins for prefixed requests, while
+    # the regex block catches unprefixed /api/internal/ without creating duplicate prefix blocks
+    # when BASE_PATH is empty.
+    location ^~ ${BASE_PATH}/api/internal/ {
+        return 403;
+    }
+    location = ${BASE_PATH}/api/internal {
+        return 403;
+    }
+    location ~ ^/api/internal(/|$) {
+        return 403;
+    }
 
     # API → backend container.
     # `^~` so this prefix beats the regex locations below: without it a request for a path such
@@ -119,6 +134,13 @@ server {
     location @mcp_off {
         default_type application/json;
         add_header Cache-Control "no-store" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
+        add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
         return 503 '{"jsonrpc":"2.0","error":{"code":-32000,"message":"MCP is not running on this openGym server (docs/MCP_REMOTE.md)"},"id":null}';
     }
 
@@ -182,9 +204,12 @@ server {
     location ~* /assets/[^/]+-[A-Za-z0-9_-]+\.(js|css)$ {
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "public, max-age=31536000, immutable";
-        add_header X-Frame-Options "DENY" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "same-origin" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
     }
 
@@ -194,32 +219,39 @@ server {
         # looked for the file under the prefix on disk. Same identity-when-empty rewrite here.
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "no-cache, must-revalidate";
-        add_header X-Frame-Options "DENY" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "same-origin" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
     }
 
-    # The exercise stills and animations, licensed from Gym visual for openGym only (NOTICE.md).
-    # Cross-Origin-Resource-Policy keeps another site from showing them in its own pages: the
-    # browser refuses a cross-origin <img> or <video> of them. The app loads them same-origin
-    # (the mobile app ships its own copy), so nothing of openGym's is affected. `^~` so this
+    # Bundled exercise media (free-exercise-db public-domain photographs, or optional mounted pack; see NOTICE.md).
+    # Cross-Origin-Resource-Policy keeps external origins from embedding them directly. `^~` so this
     # prefix beats the image regex below; that one's caching is repeated in the nested block,
     # and so are the headers, since an add_header replaces the inherited set (see the top).
     location ^~ ${BASE_PATH}/exercise-media/ {
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cross-Origin-Resource-Policy "same-origin" always;
-        add_header X-Frame-Options "DENY" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "same-origin" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
         location ~* \.(png|jpg|jpeg|gif|webp|avif|mp4)$ {
             rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
             add_header Cache-Control "public, max-age=2592000, immutable";
             add_header Cross-Origin-Resource-Policy "same-origin" always;
-            add_header X-Frame-Options "DENY" always;
+            add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
             add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "same-origin" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+            add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
             add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
         }
     }
@@ -232,9 +264,12 @@ server {
         # looked for the file under the prefix on disk. Same identity-when-empty rewrite here.
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "public, max-age=2592000, immutable";
-        add_header X-Frame-Options "DENY" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "same-origin" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
     }
 

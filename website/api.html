@@ -328,7 +328,7 @@ main.api-main .lead { color: var(--fg-2); max-width: 58ch; margin: 14px 0 0; fon
   <p class="api-facts">
     <span>OpenAPI 3.1.0</span>
     <span>openGym v1.4.5</span>
-    <span>177 endpoints</span>
+    <span>180 endpoints</span>
     <span>AGPL-3.0-or-later</span>
   </p>
 
@@ -426,7 +426,99 @@ main.api-main .lead { color: var(--fg-2); max-width: 58ch; margin: 14px 0 0; fon
     <div class="ptab">
   <div class="prow rrow">
     <span class="r-code s2">200</span>
-    <span class="p-desc">Instance flags, plus the Coach block for a signed-in caller.<span class="r-sig">{ invite_only: boolean, allow_guest: boolean, signed_in: boolean, coach: object | null, password_login: always true, oidc: object, default_lang: string, media: <a href="#schema-MediaConfig">MediaConfig</a>, integrations: object }</span></span>
+    <span class="p-desc">Instance flags, plus the Coach block for a signed-in caller.<span class="r-sig">{ invite_only: boolean, allow_guest: boolean, signed_in: boolean, coach: object | null, password_login: always true, oidc: object, default_lang: string, media: <a href="#schema-MediaConfig">MediaConfig</a>, integrations: object, features: object }</span></span>
+  </div>
+    </div>
+  </div>
+</details>
+
+<details class="ep" id="op-internalLifecycle">
+  <summary>
+    <span class="m post">POST</span>
+    <span class="ep-path"><code>/api/internal/lifecycle</code><span class="ep-chip public">public</span></span>
+    <span class="ep-chev" aria-hidden="true"></span>
+    <span class="ep-sum">Authenticated tenant lifecycle webhook</span>
+  </summary>
+  <div class="ep-body">
+<p>Server-to-server webhook for immediate membership status changes, role/gym updates, member offboarding, and organization offboarding.</p>
+<p>Authenticated via HMAC-SHA256 (<code>TRAINING_LIFECYCLE_HMAC_SECRET</code>) over <code>${timestamp}.${eventId}.${rawBody}</code> using headers <code>X-Training-Event-Id</code>, <code>X-Training-Timestamp</code> (±300s replay window), and <code>X-Training-Signature</code> (<code>sha256=&lt;hex&gt;</code>). Event IDs are deduplicated persistently for at least 48 hours. Personal training state (<code>state-&lt;uid&gt;.json</code>) is preserved across all lifecycle events.</p>
+    <p class="ep-auth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Public: no authentication required.</span></p>
+<p class="ep-h">Query parameters</p><div class="ptab">
+  <div class="prow">
+    <span class="p-name">X-Training-Event-Id <span class="p-hint">(header)</span><em class="p-req" title="required">required</em></span>
+    <span class="p-type">string</span>
+    <span class="p-desc">Idempotency key (e.g. UUID v4).</span>
+  </div>
+  <div class="prow">
+    <span class="p-name">X-Training-Timestamp <span class="p-hint">(header)</span><em class="p-req" title="required">required</em></span>
+    <span class="p-type">integer</span>
+    <span class="p-desc">Unix epoch seconds (±300s window).</span>
+  </div>
+  <div class="prow">
+    <span class="p-name">X-Training-Signature <span class="p-hint">(header)</span><em class="p-req" title="required">required</em></span>
+    <span class="p-type">string</span>
+    <span class="p-desc">HMAC-SHA256 signature as sha256=&lt;hex&gt;.</span>
+  </div>
+</div>
+<p class="ep-h">Request body <span class="p-hint">(JSON)</span></p><div class="ptab">
+  <div class="prow">
+    <span class="p-name">type<em class="p-req" title="required">required</em></span>
+    <span class="p-type">&quot;member.suspended&quot; | &quot;member.expired&quot; | &quot;member.reactivated&quot; | &quot;member.offboarded&quot; | &quot;user.role_or_gym_changed&quot; | &quot;organization.offboarded&quot;</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">tenantId<em class="p-req" title="required">required</em></span>
+    <span class="p-type">string</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">sub</span>
+    <span class="p-type">string</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">gyms</span>
+    <span class="p-type">object[]</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">trainingRoles</span>
+    <span class="p-type">object</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">tenantBranding</span>
+    <span class="p-type">object</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">membershipStatus</span>
+    <span class="p-type">&quot;active&quot; | &quot;staff_exempt&quot; | &quot;expired&quot; | &quot;suspended&quot;</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">membershipExpiresAt</span>
+    <span class="p-type">string | null</span>
+    <span class="p-desc"></span>
+  </div>
+</div>
+    <p class="ep-h">Responses</p>
+    <div class="ptab">
+  <div class="prow rrow">
+    <span class="r-code s2">200</span>
+    <span class="p-desc">Event processed or deduplicated.<span class="r-sig">{ ok: boolean, duplicate: boolean, eventId: string, type: string, handled: boolean }</span></span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">400</span>
+    <span class="p-desc">Invalid JSON or missing required fields.</span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">401</span>
+    <span class="p-desc">Missing, stale, or invalid HMAC signature.</span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s5">503</span>
+    <span class="p-desc"><code>TRAINING_LIFECYCLE_HMAC_SECRET</code> is not configured.</span>
   </div>
     </div>
   </div>
@@ -845,6 +937,16 @@ main.api-main .lead { color: var(--fg-2); max-width: 58ch; margin: 14px 0 0; fon
     <span class="p-name">astate</span>
     <span class="p-type">string</span>
     <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">view</span>
+    <span class="p-type">&quot;&quot; | &quot;trainer&quot; | &quot;settings/equipment&quot; | &quot;admin&quot;</span>
+    <span class="p-desc">Allowlisted post-login hash route (<code>#/&lt;view&gt;</code>).</span>
+  </div>
+  <div class="prow">
+    <span class="p-name">return_hash</span>
+    <span class="p-type">&quot;&quot; | &quot;trainer&quot; | &quot;settings/equipment&quot; | &quot;admin&quot;</span>
+    <span class="p-desc">Alias for <code>view</code>.</span>
   </div>
 </div>
 
@@ -5470,6 +5572,94 @@ main.api-main .lead { color: var(--fg-2); max-width: 58ch; margin: 14px 0 0; fon
   </div>
 </details>
 
+<details class="ep" id="op-getGymEquipment">
+  <summary>
+    <span class="m get">GET</span>
+    <span class="ep-path"><code>/api/gym/{gymId}/equipment</code></span>
+    <span class="ep-chev" aria-hidden="true"></span>
+    <span class="ep-sum">Get canonical gym equipment profile</span>
+  </summary>
+  <div class="ep-body">
+<p>Returns the branch equipment inventory for <code>(tenantId, gymId)</code>. Accessible to active <code>lead</code>, <code>trainer</code>, or <code>member</code> users in <code>(tenantId, gymId)</code> and instance admins. Returns <code>404</code> for cross-tenant or non-member callers.</p>
+    <p class="ep-auth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Requires a session: the cookie set at sign-in, or <code>Authorization: Bearer &lt;token&gt;</code> from mobile-app pairing.</span></p>
+<p class="ep-h">Query parameters</p><div class="ptab">
+  <div class="prow">
+    <span class="p-name">gymId <span class="p-hint">(path)</span><em class="p-req" title="required">required</em></span>
+    <span class="p-type">string</span>
+    <span class="p-desc"></span>
+  </div>
+</div>
+
+    <p class="ep-h">Responses</p>
+    <div class="ptab">
+  <div class="prow rrow">
+    <span class="r-code s2">200</span>
+    <span class="p-desc">Canonical gym equipment profile.<span class="r-sig"><a href="#schema-GymEquipmentProfile">GymEquipmentProfile</a></span></span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">401</span>
+    <span class="p-desc">No session, expired/revoked session, or a disabled account.<span class="r-sig"><code>{&quot;error&quot;:&quot;not signed in&quot;}</code></span></span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">403</span>
+    <span class="p-desc">Membership suspended or expired (<code>membership-suspended</code>, <code>membership-expired</code>).</span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">404</span>
+    <span class="p-desc">Not found, cross-tenant, non-member, or <code>trainers-off</code>.</span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">429</span>
+    <span class="p-desc">Over the account budget (<code>rate-limited</code>).</span>
+  </div>
+    </div>
+  </div>
+</details>
+
+<details class="ep" id="op-putGymEquipment">
+  <summary>
+    <span class="m put">PUT</span>
+    <span class="ep-path"><code>/api/gym/{gymId}/equipment</code></span>
+    <span class="ep-chev" aria-hidden="true"></span>
+    <span class="ep-sum">Update canonical gym equipment profile</span>
+  </summary>
+  <div class="ep-body">
+<p>Updates the branch equipment inventory for <code>(tenantId, gymId)</code>. Accessible only to an active <code>lead</code> with <code>canManageEquipment: true</code> in <code>(tenantId, gymId)</code> or an instance admin. Returns <code>403</code> for <code>trainer</code> or <code>member</code> in the same gym and <code>404</code> cross-tenant.</p>
+    <p class="ep-auth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Requires a session: the cookie set at sign-in, or <code>Authorization: Bearer &lt;token&gt;</code> from mobile-app pairing.</span></p>
+<p class="ep-h">Query parameters</p><div class="ptab">
+  <div class="prow">
+    <span class="p-name">gymId <span class="p-hint">(path)</span><em class="p-req" title="required">required</em></span>
+    <span class="p-type">string</span>
+    <span class="p-desc"></span>
+  </div>
+</div>
+<p class="ep-h">Request body</p><p class="p-desc"><a href="#schema-GymEquipmentProfile">GymEquipmentProfile</a></p>
+    <p class="ep-h">Responses</p>
+    <div class="ptab">
+  <div class="prow rrow">
+    <span class="r-code s2">200</span>
+    <span class="p-desc">Saved gym equipment profile.<span class="r-sig"><a href="#schema-GymEquipmentProfile">GymEquipmentProfile</a></span></span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">401</span>
+    <span class="p-desc">No session, expired/revoked session, or a disabled account.<span class="r-sig"><code>{&quot;error&quot;:&quot;not signed in&quot;}</code></span></span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">403</span>
+    <span class="p-desc">Caller lacks <code>canManageEquipment</code> permission in this gym, or membership is suspended/expired.</span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">404</span>
+    <span class="p-desc">Not found, cross-tenant, non-member, or <code>trainers-off</code>.</span>
+  </div>
+  <div class="prow rrow">
+    <span class="r-code s4">429</span>
+    <span class="p-desc">Over the account budget (<code>rate-limited</code>).</span>
+  </div>
+    </div>
+  </div>
+</details>
+
 <details class="ep" id="op-sharingInbox">
   <summary>
     <span class="m get">GET</span>
@@ -8108,6 +8298,114 @@ main.api-main .lead { color: var(--fg-2); max-width: 58ch; margin: 14px 0 0; fon
     <span class="p-name">oidc</span>
     <span class="p-type">boolean</span>
     <span class="p-desc">Present (true) when the profile is linked to the configured identity provider.</span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant</span>
+    <span class="p-type">object</span>
+    <span class="p-desc">Active multi-tenant context summary when signed in via a tenant-scoped identity provider.</span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant.tenantId</span>
+    <span class="p-type">string</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant.branding</span>
+    <span class="p-type">object | null</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant.gyms</span>
+    <span class="p-type">object[]</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant.trainingRoles</span>
+    <span class="p-type">object | null</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant.membershipStatus</span>
+    <span class="p-type">&quot;active&quot; | &quot;staff_exempt&quot; | &quot;expired&quot; | &quot;suspended&quot;</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">activeTenant.membershipExpiresAt</span>
+    <span class="p-type">string | null</span>
+    <span class="p-desc"></span>
+  </div>
+</div>
+  </div>
+</details>
+
+<details class="ep sch" id="schema-GymEquipmentProfile">
+  <summary>
+    <span class="sch-name"><code>GymEquipmentProfile</code></span>
+    <span class="ep-chev" aria-hidden="true"></span>
+    <span class="ep-sum">Canonical equipment inventory for a gym branch within a tenant.</span>
+  </summary>
+  <div class="ep-body">
+
+<div class="ptab">
+  <div class="prow">
+    <span class="p-name">gymId</span>
+    <span class="p-type">string</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">tenantId</span>
+    <span class="p-type">string | null</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">accV</span>
+    <span class="p-type">integer</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">equipment</span>
+    <span class="p-type">string[]</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">machines</span>
+    <span class="p-type">string[]</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">kit</span>
+    <span class="p-type">string[]</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">barDefaults</span>
+    <span class="p-type">object</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">plates</span>
+    <span class="p-type">object</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">dumbbells</span>
+    <span class="p-type">object</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">stackWeights</span>
+    <span class="p-type">object</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">updatedAt</span>
+    <span class="p-type">string | null</span>
+    <span class="p-desc"></span>
+  </div>
+  <div class="prow">
+    <span class="p-name">updatedBy</span>
+    <span class="p-type">string | null</span>
+    <span class="p-desc"></span>
   </div>
 </div>
   </div>

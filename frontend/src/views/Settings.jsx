@@ -97,6 +97,7 @@ import WearSettingsPage from './WearSettings.jsx'
 import IntegrationsPage from './Integrations.jsx'
 import ApiTokensPage from './ApiTokens.jsx'
 import MyTrainerPage from './MyTrainer.jsx'
+import GymEquipment from './GymEquipment.jsx'
 import { libraryOn } from '../lib/shared-api.js'
 import ZeppSettingsPage from './ZeppSettings.jsx'
 import ModulesPage from './Modules.jsx'
@@ -276,7 +277,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
       setFdroid(channel === 'fdroid' || channel === 'offline')
       if (ok) gymReminderBuilt().then(setGymReminder)
       // Nothing newer: an update APK still in the cache is the one already installed.
-      if (own && page === 'about') checkForUpdate().then(info => { setUpdateInfo(info); if (!info?.hasUpdate) forgetDownloadedUpdate() }).catch(() => {})
+      if (own && page === 'about') checkForUpdate().then(info => { setUpdateInfo(info); if (!info?.hasUpdate) forgetDownloadedUpdate() }).catch(() => { })
     })
   }, [page])
 
@@ -461,11 +462,11 @@ export default function Settings({ page = null, find = null, via = null, entryKe
       : t('Deletes your plan, workouts, body weight, photos and videos on this device. This cannot be undone.'),
     confirmText: t('Delete everything'), danger: true,
     onConfirm: () => {
-      if (user) api('/api/coach/forget', { method: 'POST', body: '{}' }).catch(() => {})
-      if (coachLocal?.mode === 'byok') forgetCoach().catch(() => {})
+      if (user) api('/api/coach/forget', { method: 'POST', body: '{}' }).catch(() => { })
+      if (coachLocal?.mode === 'byok') forgetCoach().catch(() => { })
       resetAll()
       nav('/home'); toast(t('All data reset'))
-      clearMediaAfterReset(!!user).catch(() => {})
+      clearMediaAfterReset(!!user).catch(() => { })
     },
   })
 
@@ -557,10 +558,12 @@ export default function Settings({ page = null, find = null, via = null, entryKe
       items: [
         { icon: 'timer', label: t('Like the work sets'), on: warmAll === null, onClick: () => setWarm(null) },
         { icon: 'pause', label: t('No timer'), on: warmAll === 0, onClick: () => setWarm(0) },
-        { icon: 'clock', label: t('Pick a time'), on: warmAll > 0, onClick: () => durationSheet({
-          title: t('Rest between warm-ups'), value: warmAll > 0 ? warmAll : 30, max: REST_MAX, off: t('No timer'),
-          onDone: v => setWarm(v > 0 ? v : 0),
-        }) },
+        {
+          icon: 'clock', label: t('Pick a time'), on: warmAll > 0, onClick: () => durationSheet({
+            title: t('Rest between warm-ups'), value: warmAll > 0 ? warmAll : 30, max: REST_MAX, off: t('No timer'),
+            onDone: v => setWarm(v > 0 ? v : 0),
+          })
+        },
       ],
     })} />
 
@@ -576,10 +579,12 @@ export default function Settings({ page = null, find = null, via = null, entryKe
       items: [
         { icon: 'timer', label: t('Like the work sets'), on: nextAll === null, onClick: () => setNext(null) },
         { icon: 'pause', label: t('No timer'), on: nextAll === 0, onClick: () => setNext(0) },
-        { icon: 'clock', label: t('Pick a time'), on: nextAll > 0, onClick: () => durationSheet({
-          title: t('Rest before the next exercise'), value: nextAll > 0 ? nextAll : 120, max: REST_MAX, off: t('No timer'),
-          onDone: v => setNext(v > 0 ? v : 0),
-        }) },
+        {
+          icon: 'clock', label: t('Pick a time'), on: nextAll > 0, onClick: () => durationSheet({
+            title: t('Rest before the next exercise'), value: nextAll > 0 ? nextAll : 120, max: REST_MAX, off: t('No timer'),
+            onDone: v => setNext(v > 0 ? v : 0),
+          })
+        },
       ],
     })} />
 
@@ -910,7 +915,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
       {MOBILE && gymReminder && <Section footer={t('A nudge when you walk into your gym.')}>
         <Row icon="mapPin" iconTint="var(--green)" title={t('Gym reminder')} value={gymOn ? t('On') : t('Off')} accessory="chevron" onClick={() => nav('/settings/gym')} />
       </Section>}
-       {/* Settings → Reminders → Sounds (components/ReminderSounds.jsx): the Android app only. */}
+      {/* Settings → Reminders → Sounds (components/ReminderSounds.jsx): the Android app only. */}
       {MOBILE && android && <ReminderSounds gym={!!gymReminder} />}
     </>,
 
@@ -922,8 +927,8 @@ export default function Settings({ page = null, find = null, via = null, entryKe
           {externalQ
             ? <span className="small dim">{t('Rotation')} · {t('Externally managed')}</span>
             : <Segmented className="seg-inline"
-                options={[{ value: 'week', label: t('Fixed Week') }, { value: 'rotation', label: t('Rotation') }]}
-                value={mode} onChange={setScheduleMode} />}
+              options={[{ value: 'week', label: t('Fixed Week') }, { value: 'rotation', label: t('Rotation') }]}
+              value={mode} onChange={setScheduleMode} />}
         </Row>
         {/* Rotation chosen with no loop running yet: the loop is built on Plan. */}
         {mode === 'rotation' && !liveQ && <Row icon="calendar" iconTint="var(--orange)" title={t('Build your loop in Plan')}
@@ -933,7 +938,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
         {mode === 'rotation' && !externalQ && <SelectRow icon="target" iconTint="var(--green)" title={t('Workouts per week')}
           value={weekTargetOf(S) || 0} onChange={v => update(s => { s.weekTarget = v || null })}
           options={[{ value: 0, label: t('Off'), subtitle: t('No weekly countdown on Home.') },
-            ...[1, 2, 3, 4, 5, 6, 7].map(n => ({ value: n, label: String(n) }))]} />}
+          ...[1, 2, 3, 4, 5, 6, 7].map(n => ({ value: n, label: String(n) }))]} />}
         {/* Monday or Sunday: the Plan list, the Home strip, the calendar grid and every "this
             week" total follow it. Stored as a getDay() index (see lib/format.js). */}
         <Row icon="calendar" iconTint="var(--orange)" title={t('Week starts on')}>
@@ -994,7 +999,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
           value={profileStep(S) ?? 0}
           onChange={v => update(s => { s.wstep = { ...(s.wstep || {}), [S.unit === 'lb' ? 'lb' : 'kg']: v > 0 ? v : 0 } })}
           options={[{ value: 0, label: t('Automatic'), subtitle: t('Each lift steps by its usual amount, a bigger one for legs.') },
-            ...STEPS[S.unit === 'lb' ? 'lb' : 'kg'].map(v => ({ value: v, label: fmtStepLabel(v, S.unit) }))]} />
+          ...STEPS[S.unit === 'lb' ? 'lb' : 'kg'].map(v => ({ value: v, label: fmtStepLabel(v, S.unit) }))]} />
         {(() => {
           const step = profileStep(S)
           const n = step ? stepOverrides(S, step) : 0
@@ -1064,7 +1069,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
       </Section>
     </>,
 
-    equipment: () => <EquipmentCard S={S} update={update} />,
+    equipment: () => <><GymEquipment embedded /><EquipmentCard S={S} update={update} /></>,
 
     look: () => <>
       <Section footer={DEMO || MOBILE || !user ? undefined : t('synced with your profile')}>
@@ -1198,8 +1203,8 @@ export default function Settings({ page = null, find = null, via = null, entryKe
         const set = (k, v) => update(s => { s.seasonal = { ...(s.seasonal || {}), [k]: v } })
         const note = choice === 'off' ? t('Off, even in season. Fair enough.')
           : th.hidden ? t(th.during)
-          : choice === 'on' ? t('On all year round. Bold choice.')
-          : inSeason(th) ? t(th.during) : t(th.back)
+            : choice === 'on' ? t('On all year round. Bold choice.')
+              : inSeason(th) ? t(th.during) : t(th.back)
         return <Section key={th.id} footer={note}>
           <Row icon={th.icon} iconTint={th.tint} title={t(th.title)}>
             {th.hidden
@@ -1286,13 +1291,13 @@ export default function Settings({ page = null, find = null, via = null, entryKe
           subtitle={MOBILE && selfUpdate ? t('{0} APK, animations at {1} px', VARIANT_NAMES[APK_VARIANT], BUILTIN_PX) : offline ? t('openGym Offline, no internet permission') : undefined} />
         {MOBILE
           ? selfUpdate && <Row icon="download" iconTint="var(--green)"
-              title={updateInfo?.hasUpdate ? t('Update to openGym v{0}', updateInfo.latestVersion) : t('Check for updates')}
-              subtitle={checking ? t('Checking…') : t('You have v{0}', __APP_VERSION__)}
-              accessory="chevron"
-              onClick={() => (updateInfo?.hasUpdate ? onUpdateRowClick() : checkNow())} />
+            title={updateInfo?.hasUpdate ? t('Update to openGym v{0}', updateInfo.latestVersion) : t('Check for updates')}
+            subtitle={checking ? t('Checking…') : t('You have v{0}', __APP_VERSION__)}
+            accessory="chevron"
+            onClick={() => (updateInfo?.hasUpdate ? onUpdateRowClick() : checkNow())} />
           : <Row icon="download" iconTint="var(--green)" title={t('Get the Android app')}
-              subtitle={t('Download the APK from opengym.ch')} accessory="chevron"
-              onClick={() => window.open('https://opengym.ch/#download', '_blank', 'noopener')} />}
+            subtitle={t('Download the APK from opengym.ch')} accessory="chevron"
+            onClick={() => window.open('https://opengym.ch/#download', '_blank', 'noopener')} />}
       </Section>
       {/* The F-Droid build has no Wear OS link (it would need Google Play services, which F-Droid
           leaves out): said here rather than having a watch that silently never connects. */}
@@ -1348,11 +1353,8 @@ export default function Settings({ page = null, find = null, via = null, entryKe
           which build you are running, or whether an update actually installed. */}
       <div className="dim small sp-version">
         openGym v{__APP_VERSION__} · {t('free & open source (AGPL v3)')}<br />
-        <a href="https://github.com/DuarteSantos8/openGym" target="_blank" rel="noopener"><span>{t('Source code')}</span></a><br />
-        {/* Attribution the media licence asks for word for word (agreement §8c), so it is not translated.
-            The spans keep each link's words above its neighbours' 44 px tap targets (index.css). */}
-        Exercise media © Aliaksandr Makatserchyk, <a href="https://gymvisual.com/" target="_blank" rel="noopener"><span>Gym visual</span></a>, gymvisual.com.
-        Media licensed for use in openGym only; see <a href="https://github.com/DuarteSantos8/openGym/blob/main/NOTICE.md" target="_blank" rel="noopener"><span>NOTICE.md</span></a>
+        <a href="https://github.com/DuarteSantos8/openGym" target="_blank" rel="noopener"><span>{t('Source code')}</span></a> · <a href="https://github.com/esalazarmxl/openGym" target="_blank" rel="noopener"><span>esalazarmxl/openGym (AGPL v3)</span></a><br />
+        {t('Exercise photographs from')} <a href="https://github.com/yuhonas/free-exercise-db" target="_blank" rel="noopener"><span>free-exercise-db</span></a> (Unlicense) · {t('UI fonts Inter & Outfit')} (SIL OFL 1.1) · <a href="https://github.com/esalazarmxl/openGym/blob/HEAD/NOTICE.md" target="_blank" rel="noopener"><span>NOTICE.md</span></a>
       </div>
     </>,
 
@@ -1471,8 +1473,8 @@ function SettingsRoot({ ctx, preview, open, user, sync, home, go, entryKey }) {
       title: user.name || t('Account'),
       sub: sync && sync.status && sync.status !== 'ok' ? t('Sync needs a look') : MOBILE ? t('Synced with your server') : t('Account, devices and sync'),
     }
-    : MOBILE ? { title: t('This phone'), sub: t('All data stays on this phone') }
-    : { title: t('Guest'), sub: t('Your data lives on this device. Sign in to sync.') }
+      : MOBILE ? { title: t('This phone'), sub: t('All data stays on this phone') }
+        : { title: t('Guest'), sub: t('Your data lives on this device. Sign in to sync.') }
   // The face: one's own picture (components/Avatar.jsx), else the name's first letter, else the icon.
   const faceName = user && !DEMO ? (String(user.name || '').trim() || '?') : null
   const nav = useNavigate()
@@ -1598,9 +1600,11 @@ export function RestSoundSheet({ close }) {
     <Section>
       {slot === 'hold' && <Row icon={!holdOwn ? 'speaker' : 'play'} iconTint="var(--pink)" title={t('Same as the rest')}
         accessory={!holdOwn ? 'check' : 'none'} onClick={() => { useStore.getState().update(s => { delete s.holdSound }); unlock(true); chime(true, toneFor(useStore.getState().S, 'rest')) }} />}
-      {REST_SOUND_IDS.map(id => { const on = id === cur && (slot === 'rest' || holdOwn); return <Row key={id} icon={on ? 'speaker' : 'play'} iconTint="var(--pink)" title={t(REST_SOUND_LABEL[id])}
-        subtitle={REST_SOUND_HINT[id] ? t(REST_SOUND_HINT[id]) : null} accessory={on ? 'check' : 'none'}
-        onClick={() => pickRestSound(id, slot)} /> })}
+      {REST_SOUND_IDS.map(id => {
+        const on = id === cur && (slot === 'rest' || holdOwn); return <Row key={id} icon={on ? 'speaker' : 'play'} iconTint="var(--pink)" title={t(REST_SOUND_LABEL[id])}
+          subtitle={REST_SOUND_HINT[id] ? t(REST_SOUND_HINT[id]) : null} accessory={on ? 'check' : 'none'}
+          onClick={() => pickRestSound(id, slot)} />
+      })}
     </Section>
     <OwnSounds slot={slot} />
     {slot === 'rest' && <RestKindSounds S={S} />}
@@ -1773,7 +1777,7 @@ function PushCard({ S, update, toast }) {
       .then(ok => { if (!gone) setOn(ok) })
       .catch(e => {
         if (e?.refused) { if (!gone) { setOn(false); toast(e.message) } return }
-        return navigator.serviceWorker.ready.then(reg => reg.pushManager.getSubscription()).then(sub => { if (!gone) setOn(!!sub) }).catch(() => {})
+        return navigator.serviceWorker.ready.then(reg => reg.pushManager.getSubscription()).then(sub => { if (!gone) setOn(!!sub) }).catch(() => { })
       })
     return () => { gone = true }
   }, [supported])
@@ -1802,8 +1806,8 @@ function PushCard({ S, update, toast }) {
       title={t('Notifications')}
       footer={on && S.reminder?.on
         ? t("Only sent on days you have a routine planned and haven't logged a workout yet.") +
-          (S.reminder?.tz ? ' ' + t('Timezone: {0} (auto-detected, updates if you travel).', S.reminder.tz) : '') +
-          nudgeNote(S)
+        (S.reminder?.tz ? ' ' + t('Timezone: {0} (auto-detected, updates if you travel).', S.reminder.tz) : '') +
+        nudgeNote(S)
         : null}
     >
       <Row icon="bell" iconTint="var(--red)" title={t('Push notifications')} subtitle={t('Rest-timer alerts, even if openGym is closed.')}>
@@ -1989,39 +1993,39 @@ function EquipmentCard({ S, update }) {
     ? ownBars.map(eq => { const n = t(eq); return n.charAt(0).toLocaleUpperCase() + n.slice(1) + ' ' + fmtPlate(ownBarDefault(S, eq)) + ' ' + unit }).join(' · ')
     : t('Standard bars. Tap if yours are lighter.')
   return <>
-  {profiles.length > 0 && <Section title={t('Your gym')} footer={t('Plates, dumbbells, bars and machine stacks are kept per gym. Switch gyms and all of it switches.')}>
-    <SelectRow icon="house" iconTint="var(--blue)" title={t('Active gym')} value={gym?.id || ''} onChange={pickGym}
-      options={[...(gym ? [] : [{ value: '', label: t('Pick a gym') }]), ...profiles.map(p => ({ value: p.id, label: gymLabel(p) }))]} />
-  </Section>}
-  <Section title={gym ? t('Equipment at {0}', gymLabel(gym)) : t('Equipment')} footer={t('Filters the exercise library and picker, and flags routine exercises that need something you don’t have in the active profile.')}>
-    <Row icon="plate" iconTint="var(--orange)" title={t('Plates')} subtitle={plateSummary} accessory="chevron" onClick={() => plateInventorySheet()} />
-    <Row icon="dumbbell" iconTint="var(--teal)" title={t('Dumbbells')} subtitle={dumbbellSummary} accessory="chevron" onClick={() => dumbbellInventorySheet()} />
-    <Row icon="barbell" iconTint="var(--blue)" title={t('Your bars')} subtitle={barSummary} accessory="chevron" onClick={() => barDefaultsSheet()} />
-    {/* Resistance bands (lib/bands.js, Reddit): your own, lightest first, picked per set. */}
-    <Row icon="kettlebell" iconTint="var(--pink)" title={t('Resistance bands')} accessory="chevron" onClick={() => bandsSheet()}
-      subtitle={bandsOf(S).length ? bandsOf(S).map(b => b.name).join(' · ') : t('None yet. Add yours to log a set by its colour.')} />
-    {/* Flat or adjustable (1.4.5): incline and decline work needs a bench that tilts. With a
+    {profiles.length > 0 && <Section title={t('Your gym')} footer={t('Plates, dumbbells, bars and machine stacks are kept per gym. Switch gyms and all of it switches.')}>
+      <SelectRow icon="house" iconTint="var(--blue)" title={t('Active gym')} value={gym?.id || ''} onChange={pickGym}
+        options={[...(gym ? [] : [{ value: '', label: t('Pick a gym') }]), ...profiles.map(p => ({ value: p.id, label: gymLabel(p) }))]} />
+    </Section>}
+    <Section title={gym ? t('Equipment at {0}', gymLabel(gym)) : t('Equipment')} footer={t('Filters the exercise library and picker, and flags routine exercises that need something you don’t have in the active profile.')}>
+      <Row icon="plate" iconTint="var(--orange)" title={t('Plates')} subtitle={plateSummary} accessory="chevron" onClick={() => plateInventorySheet()} />
+      <Row icon="dumbbell" iconTint="var(--teal)" title={t('Dumbbells')} subtitle={dumbbellSummary} accessory="chevron" onClick={() => dumbbellInventorySheet()} />
+      <Row icon="barbell" iconTint="var(--blue)" title={t('Your bars')} subtitle={barSummary} accessory="chevron" onClick={() => barDefaultsSheet()} />
+      {/* Resistance bands (lib/bands.js, Reddit): your own, lightest first, picked per set. */}
+      <Row icon="kettlebell" iconTint="var(--pink)" title={t('Resistance bands')} accessory="chevron" onClick={() => bandsSheet()}
+        subtitle={bandsOf(S).length ? bandsOf(S).map(b => b.name).join(' · ') : t('None yet. Add yours to log a set by its colour.')} />
+      {/* Flat or adjustable (1.4.5): incline and decline work needs a bench that tilts. With a
         profile filtering, it is that gym's bench; without one, a switch of its own like the
         dumbbells' (lib/equipment.js benchKindOf). */}
-    <SelectRow icon="bench" iconTint="var(--purple)" title={t('Bench')} sheetTitle={t('Bench')} value={benchKindOf(S)} onChange={setBench}
-      options={[
-        { value: 'adjustable', label: t('Adjustable'), subtitle: t('Flat, incline and decline. Everything goes.') },
-        { value: 'flat', label: t('Flat only'), subtitle: t('No incline or decline work in the library or the Coach’s picks.') },
-        { value: 'none', label: t('No bench'), subtitle: t('Bench work stays out of the library until you get one.') },
-      ]} />
-    {profiles.length > 0 && <Row icon="kettlebell" iconTint="var(--acc)" title={t('Filter by equipment')}>
-      <Switch checked={!!S.equipFilterOn} onChange={v => update(s => { s.equipFilterOn = v })} />
-    </Row>}
-    {profiles.map(p => (
-      <Row key={p.id} icon="house" iconTint="var(--teal)" title={p.name}
-        subtitle={profileLine(p)} accessory="chevron"
-        onClick={() => equipmentProfileSheet(p)}>
-        <button className="iconbtn" aria-label={t('Delete {0}', said(p.name))} onClick={ev => { ev.stopPropagation(); remove(p) }}><Icon name="trash" /></button>
-      </Row>
-    ))}
-    <Row icon="plus" iconTint="var(--acc)" title={t('Add equipment profile')} accessory="chevron" onClick={() => equipmentProfileSheet(null)} />
-  </Section>
-  {!profiles.length && <p className="sect-f">{t('Train in more than one place? Add a profile for each gym and each keeps its own plates, dumbbells and bars.')}</p>}
+      <SelectRow icon="bench" iconTint="var(--purple)" title={t('Bench')} sheetTitle={t('Bench')} value={benchKindOf(S)} onChange={setBench}
+        options={[
+          { value: 'adjustable', label: t('Adjustable'), subtitle: t('Flat, incline and decline. Everything goes.') },
+          { value: 'flat', label: t('Flat only'), subtitle: t('No incline or decline work in the library or the Coach’s picks.') },
+          { value: 'none', label: t('No bench'), subtitle: t('Bench work stays out of the library until you get one.') },
+        ]} />
+      {profiles.length > 0 && <Row icon="kettlebell" iconTint="var(--acc)" title={t('Filter by equipment')}>
+        <Switch checked={!!S.equipFilterOn} onChange={v => update(s => { s.equipFilterOn = v })} />
+      </Row>}
+      {profiles.map(p => (
+        <Row key={p.id} icon="house" iconTint="var(--teal)" title={p.name}
+          subtitle={profileLine(p)} accessory="chevron"
+          onClick={() => equipmentProfileSheet(p)}>
+          <button className="iconbtn" aria-label={t('Delete {0}', said(p.name))} onClick={ev => { ev.stopPropagation(); remove(p) }}><Icon name="trash" /></button>
+        </Row>
+      ))}
+      <Row icon="plus" iconTint="var(--acc)" title={t('Add equipment profile')} accessory="chevron" onClick={() => equipmentProfileSheet(null)} />
+    </Section>
+    {!profiles.length && <p className="sect-f">{t('Train in more than one place? Add a profile for each gym and each keeps its own plates, dumbbells and bars.')}</p>}
   </>
 }
 
@@ -2040,7 +2044,7 @@ async function clearMediaAfterReset(signedIn) {
   if (signedIn && typeof st.pushState === 'function') {
     await st.pushState()
     const now = useStore.getState()
-    if (now.sync?.status === 'ok' && now.config?.media) await api('/api/media/sweep', { method: 'POST', body: '{}' }).catch(() => {})
+    if (now.sync?.status === 'ok' && now.config?.media) await api('/api/media/sweep', { method: 'POST', body: '{}' }).catch(() => { })
   }
   const keep = typeof st.stashedMediaHashes === 'function' ? await st.stashedMediaHashes() : new Set()
   await mediaStore.retainOnly(keep)
@@ -2089,7 +2093,7 @@ function RegisterInline({ close, setUser, pushState, pullState, toast }) {
   const nameRef = useRef(null)
   const [code, setCode] = useState('')
   const [inviteOnly, setInviteOnly] = useState(false)
-  useEffect(() => { api('/api/config').then(c => setInviteOnly(!!c.invite_only)).catch(() => {}) }, [])
+  useEffect(() => { api('/api/config').then(c => setInviteOnly(!!c.invite_only)).catch(() => { }) }, [])
   const go = async () => {
     const n = (nameRef.current.value || '').trim()
     if (!n) { toast(t('Enter a name')); return }
@@ -2150,7 +2154,7 @@ function HealthPage({ S, toast, android }) {
 // Data & backup's way to the health page, shown where the store is.
 function HealthLinkRow({ android, nav }) {
   const [st, setSt] = useState(null)
-  useEffect(() => { let gone = false; healthStatus().then(s => { if (!gone) setSt(s) }).catch(() => {}); return () => { gone = true } }, [])
+  useEffect(() => { let gone = false; healthStatus().then(s => { if (!gone) setSt(s) }).catch(() => { }); return () => { gone = true } }, [])
   if (!st || st.status === 'unsupported') return null
   const ios = st.platform === 'ios' || (!st.platform && !android)
   return <Section tour="data-health">
@@ -2169,8 +2173,8 @@ function HealthConnectCard({ S, toast, android, page = false }) {
   const [zones, setZones] = useState(() => readWatchPrefs().show.zones)
   useEffect(() => {
     let gone = false
-    Promise.all([healthStatus(), loadHealth()]).then(([s, f]) => { if (!gone) { setSt(s); setH(f) } }).catch(() => {})
-    if (!android) phoneSessionSupported().then(v => { if (!gone) setAirpods(v) }).catch(() => {})
+    Promise.all([healthStatus(), loadHealth()]).then(([s, f]) => { if (!gone) { setSt(s); setH(f) } }).catch(() => { })
+    if (!android) phoneSessionSupported().then(v => { if (!gone) setAirpods(v) }).catch(() => { })
     const off = onHealthChange(f => { if (!gone) setH(f) })
     return () => { gone = true; off() }
   }, [])
@@ -2187,7 +2191,7 @@ function HealthConnectCard({ S, toast, android, page = false }) {
         subtitle={st.status === 'update'
           ? t('Update Health Connect to share workouts and weigh-ins with other apps.')
           : t('Install Health Connect to share workouts and weigh-ins with other apps.')}
-        accessory="chevron" onClick={() => openHealthConnect().catch(() => {})} />
+        accessory="chevron" onClick={() => openHealthConnect().catch(() => { })} />
     </Section>
   )
 
@@ -2259,11 +2263,13 @@ function HealthConnectCard({ S, toast, android, page = false }) {
       <Row icon="moon" iconTint="var(--indigo)" title={t('Sleep, resting heart rate, HRV and steps')}
         subtitle={t('For the Daily form card in Stats and your check-in. Read on this phone only, never sent anywhere.')}>
         <Switch checked={!!h.readVitals} disabled={busy} onChange={v => (v
-          ? confirmSheet({ title: t('Read your vitals?'),
+          ? confirmSheet({
+            title: t('Read your vitals?'),
             message: ios
               ? t('openGym asks Apple Health for your sleep, resting heart rate, heart rate variability and steps. Allow the ones you like. They stay on this phone, in openGym’s own file, and never go to a server.')
               : t('openGym asks Health Connect for your sleep, resting heart rate, heart rate variability and steps. Allow the ones you like. They stay on this phone, in openGym’s own file, and never go to a server.'),
-            confirmText: t('Continue'), onConfirm: () => toggleRead('vitals')(true) })
+            confirmText: t('Continue'), onConfirm: () => toggleRead('vitals')(true)
+          })
           : toggleRead('vitals')(false))} />
       </Row>
       {/* Sport (v1.4.5, gm-hooks, lib/activities.js): runs, rides and matches other apps saved,
@@ -2278,14 +2284,14 @@ function HealthConnectCard({ S, toast, android, page = false }) {
         subtitle={t('Your Apple Watch works out your heart-rate zones from your age. Allow Date of Birth, or change it later in Apple Health.')}>
         <Switch aria-label={t('Birth date, for heart-rate zones')} checked={zones} disabled={busy} onChange={v => {
           setZones(writeWatchPrefs({ show: { zones: v } }).show.zones)
-          if (v) allowBirthDate().catch(() => {})
+          if (v) allowBirthDate().catch(() => { })
         }} />
       </Row>}
       {reading && h.readError === 'permission' && <Row icon="warning" iconTint="var(--orange)"
         title={t('Permission withdrawn. Tap to allow again')} accessory="chevron"
         onClick={() => toggleRead(h.readHr ? 'hr' : h.readWeight ? 'weight' : h.readBody ? 'body' : h.readVitals ? 'vitals' : 'sport')(true)} />}
       {(h.on || reading) && <Row icon="list" iconTint="var(--blue)" title={c.open}
-        accessory="chevron" onClick={() => openHealthConnect().catch(() => {})} />}
+        accessory="chevron" onClick={() => openHealthConnect().catch(() => { })} />}
     </Section>
   )
 }

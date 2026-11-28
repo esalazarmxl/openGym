@@ -84,6 +84,10 @@ export const onRoot = (page, ctx) => pageVisible(page, ctx) && !(page === 'zepp'
 export function pageVisible(page, ctx) {
   // A page of a module that is off (ctx.mod answers isOn for this profile; absent: all on).
   if (PAGES[page]?.mod && ctx.mod && !ctx.mod(PAGES[page].mod)) return false
+  if (page === 'themes' && ctx.seasonalThemes === false) return false
+  if (page === 'integrations' && ctx.integrationsFeature === false) return false
+  if (page === 'coach' && ctx.coachFeature === false) return false
+  if (page === 'api-tokens' && ctx.apiTokensFeature === false) return false
   if (page === 'reminders') return !!(ctx.user || ctx.mobile)
   if (page === 'coach') return !!ctx.mobile && !ctx.offline
   // The phone app's network log: there only (a browser has its own developer tools for that).

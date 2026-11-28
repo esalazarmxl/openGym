@@ -3,6 +3,7 @@ import { t } from './i18n-core.js'
 import { MOBILE } from './mobile.js'
 import { appBase } from './app-base.js'
 import { nativeFetch, inAndroidApp } from './capacitor-fetch.js'
+import { emitMembershipBlocked } from './membership-events.js'
 
 export const IS_APPLE = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
 export const IS_ANDROID = /Android/.test(navigator.userAgent)
@@ -54,6 +55,8 @@ const failure = (message, code, status) => Object.assign(new Error(message), { c
 // what to change. The answer names ORIGIN, so the sentence can too (api/verify-error.js).
 function refusal(status, body) {
   if (body && body.code === 'origin-mismatch') return t('This server only takes changes made at {0}. If you opened openGym at another address, whoever runs the server can set ORIGIN and RP_ID to match it (the self-hosting guide shows how).', String(body.expected || '?'))
+  if (body && body.code === 'membership-expired') return t('Your gym membership has expired.')
+  if (body && body.code === 'membership-suspended') return t('Your gym membership is currently paused.')
   return (body && body.error) || ('HTTP ' + status)
 }
 
@@ -122,7 +125,12 @@ async function exchange(url, init) {
   try { data = await r.json() } catch { parsed = false }
   const body = parsed && data && typeof data === 'object' ? data : null
   // The body rides along on the error: a 409 from /api/data carries the server's document.
-  if (!r.ok) { const e = new Error(refusal(r.status, body)); e.status = r.status; e.data = body || {}; throw e }
+  if (!r.ok) {
+    if (r.status === 403 && (body?.code === 'membership-expired' || body?.code === 'membership-suspended')) {
+      emitMembershipBlocked(body.code)
+    }
+    const e = new Error(refusal(r.status, body)); e.status = r.status; e.data = body || {}; throw e
+  }
   if (!body) throw failure(t('The server answered with something other than openGym data.'), 'bad-response', r.status)
   return body
 }
@@ -475,4 +483,15 @@ export async function passwordRegister(name, password, code, email) {
 }
 export async function passwordResetRedeem(name, code, next) {
   return (await post('/api/login/password-reset', { name, code, next })).user
+}
+
+export function getGymEquipment(gymId) {
+  return api('/api/gym/' + encodeURIComponent(gymId) + '/equipment')
+}
+
+export function putGymEquipment(gymId, profile) {
+  return api('/api/gym/' + encodeURIComponent(gymId) + '/equipment', {
+    method: 'PUT',
+    body: JSON.stringify(profile),
+  })
 }

@@ -22,13 +22,29 @@ const catalogueMedia = {
   configureServer(server) {
     if (media) return
     const dirs = { '/exercise-media/still/': ['still', '.webp'], '/exercise-media/clip/': ['clip', '.mp4'] }
-    const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '../catalogue/media')
+    const mediaRoot = resolve(fileURLToPath(new URL('.', import.meta.url)), '../catalogue/media')
+    const framesRoot = resolve(mediaRoot, 'frames')
     server.middlewares.use((req, res, next) => {
-      const prefix = Object.keys(dirs).find(p => req.url.startsWith(p))
+      const reqPath = (req.url || '').split('?')[0]
+      if (reqPath === '/exercise-media/manifest.json') {
+        const mf = join(mediaRoot, 'manifest.json')
+        if (!existsSync(mf)) { res.statusCode = 404; return res.end() }
+        res.setHeader('Content-Type', 'application/json')
+        return res.end(readFileSync(mf))
+      }
+      if (reqPath.startsWith('/exercise-media/frames/')) {
+        const rel = decodeURIComponent(reqPath.slice('/exercise-media/frames/'.length))
+        if (!/^\d{4,5}\/[0-9]\.jpg$/.test(rel)) { res.statusCode = 404; return res.end() }
+        const resolved = resolve(framesRoot, rel)
+        if (!resolved.startsWith(framesRoot + '/') || !existsSync(resolved)) { res.statusCode = 404; return res.end() }
+        res.setHeader('Content-Type', 'image/jpeg')
+        return res.end(readFileSync(resolved))
+      }
+      const prefix = Object.keys(dirs).find(p => reqPath.startsWith(p))
       if (!prefix) return next()
       const [dir, ext] = dirs[prefix]
-      const name = decodeURIComponent(req.url.slice(prefix.length).split('?')[0])
-      const file = join(root, dir, name)
+      const name = decodeURIComponent(reqPath.slice(prefix.length))
+      const file = join(mediaRoot, dir, name)
       if (!/^\d{4,5}\.(webp|mp4)$/.test(name) || !name.endsWith(ext) || !existsSync(file)) { res.statusCode = 404; return res.end() }
       res.setHeader('Content-Type', ext === '.mp4' ? 'video/mp4' : 'image/webp')
       res.end(readFileSync(file))
@@ -100,14 +116,40 @@ const flavor = {
 // number, so the one question a bug report turns on, "which build were you running?", had no
 // answer from inside the app. Unset (the ordinary case, and every upstream build) it changes
 // nothing: the string is exactly package.json's version.
+const embeddedMode = process.env.EMBEDDED_PWA === '1' || process.env.VITE_EMBEDDED_PWA === '1'
+const embeddedPwa = {
+  name: 'opengym-embedded-pwa',
+  transformIndexHtml(html) {
+    if (!embeddedMode) return
+    return html.replace(/<link\b[^>]*\brel=["']manifest["'][^>]*>\s*/gi, '')
+  }
+}
+
+const fontPaths = {
+  name: 'opengym-font-paths',
+  generateBundle(_, bundle) {
+    for (const [fileName, asset] of Object.entries(bundle)) {
+      if (fileName.startsWith('assets/') && fileName.endsWith('.css') && typeof asset.source === 'string') {
+        asset.source = asset.source.replace(/url\((['"]?)\.\/fonts\//g, 'url($1../fonts/')
+      }
+    }
+  }
+}
+
 const pkgVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const appVersion = process.env.APP_BUILD ? `${pkgVersion}+${process.env.APP_BUILD}` : pkgVersion
 
 export default defineConfig({
   // __SEASON_CLOCK__: the seasonal QA date hook (src/lib/season-clock.js), only in a build made
   // with VITE_SEASON_CLOCK=1 for screenshots. false everywhere else, so the hook is compiled out.
-  define: { __APP_VERSION__: JSON.stringify(appVersion), __SEASON_CLOCK__: JSON.stringify(process.env.VITE_SEASON_CLOCK === '1') },
-  plugins: [react(), umami, flavor, swStamp, catalogueMedia],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+    __SEASON_CLOCK__: JSON.stringify(process.env.VITE_SEASON_CLOCK === '1'),
+    __EMBEDDED_PWA__: JSON.stringify(embeddedMode),
+    __PARENT_URL__: JSON.stringify(process.env.VITE_PARENT_URL || '/'),
+    __PARENT_LABEL__: JSON.stringify(process.env.VITE_PARENT_LABEL || ''),
+  },
+  plugins: [react(), umami, flavor, embeddedPwa, fontPaths, swStamp, catalogueMedia],
   base: './',
   server: {
     // The Coach's core (payload, validator, prompts, HTTP adapters) lives in ../api/coach/core

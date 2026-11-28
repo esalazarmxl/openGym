@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { verifyIdToken, allowedAlgs, OidcError } from './jwt.js';
 import { decide, accessOf, linkedTo, nameFor } from './accounts.js';
 import { APP_RETURNS, gated } from './config.js';
+import { parseTenantClaims, applyAdminRoleFromTenant } from '../internal-lifecycle.js';
 
 const FLOW_TTL_MS = 10 * 60000;
 const HANDOFF_TTL_MS = 2 * 60000;
@@ -20,6 +21,7 @@ const TICKET_TTL_MS = 2 * 60000;
 // How long after a provider sign-in it counts as "you just proved it is you" (proveOwner).
 export const PROOF_WINDOW_MS = 5 * 60000;
 const MAX_PENDING = 5000;
+const ALLOWED_VIEWS = new Set(['', 'trainer', 'settings/equipment', 'admin']);
 
 const rand = (n = 32) => crypto.randomBytes(n).toString('base64url');
 const s256 = v => crypto.createHash('sha256').update(v).digest('base64url');
@@ -69,7 +71,7 @@ export function oidcRoutes(d) {
   }
   // Where a browser lands: the app, with what happened in the query (lib/oidc.js reads it and
   // tidies the address bar). Settings → Account for the two flows that started there.
-  const webLanding = (flow, q) => `${cfg.appBase}/?${q}#/${flow && (flow.mode === 'link' || flow.mode === 'reauth') ? 'settings/account' : ''}`;
+  const webLanding = (flow, q) => `${cfg.appBase}/?${q}#/${flow && (flow.mode === 'link' || flow.mode === 'reauth') ? 'settings/account' : (flow?.view || '')}`;
   function finishError(res, flow, code) {
     if (flow?.mode === 'app') {
       return redirect(res, `${flow.app.ret}?error=${encodeURIComponent(code)}&astate=${encodeURIComponent(flow.app.astate)}`, [clearFlowCookie]);
@@ -88,6 +90,24 @@ export function oidcRoutes(d) {
     else if (!roles.admin && user.adminFrom === 'oidc' && !user.owner) { delete user.admin; delete user.adminFrom; }
     if (d.syncRoles) {
       try { d.syncRoles(user.id, roles); } catch (e) { console.error('oidc roles', e.message); }
+    }
+  }
+  function applyTenantContext(user, tc, at) {
+    if (!tc) return;
+    user.activeTenantId = tc.tenantId;
+    if (!user.tenantContexts || typeof user.tenantContexts !== 'object') user.tenantContexts = {};
+    user.tenantContexts[tc.tenantId] = {
+      tenantId: tc.tenantId,
+      ...(tc.branding ? { branding: tc.branding } : {}),
+      gyms: tc.gyms,
+      ...(tc.trainingRoles ? { trainingRoles: tc.trainingRoles } : {}),
+      membershipStatus: tc.membershipStatus,
+      membershipExpiresAt: tc.membershipExpiresAt,
+      updatedAt: new Date(at).toISOString()
+    };
+    applyAdminRoleFromTenant(user, tc.trainingRoles, d.isAdmin);
+    if (d.syncTenantContext) {
+      try { d.syncTenantContext(user.id, tc, at); } catch (e) { console.error('oidc tenant', e.message); }
     }
   }
   const identity = claims => ({
@@ -120,9 +140,9 @@ export function oidcRoutes(d) {
       algs: allowedAlgs(meta.id_token_signing_alg_values_supported),
       maxAgeSec: flow.mode === 'reauth' ? PROOF_WINDOW_MS / 1000 : null
     });
-    // Groups and the e-mail often live only in userinfo (Authelia, Keycloak without a mapper).
-    // Its answer is used only when it is about the same person (OIDC Core 5.3.2).
-    const needs = claims[cfg.groupsClaim] === undefined || claims.email === undefined;
+    // Groups, e-mail, and multi-tenant claims often live only in userinfo (OIDC Core 5.3.2).
+    const needs = claims[cfg.groupsClaim] === undefined || claims.email === undefined
+      || claims.tenant_id === undefined || claims.training_roles === undefined;
     if (needs && tok.access_token) {
       const ui = await provider.userinfo(tok.access_token);
       if (ui && typeof ui === 'object' && ui.sub === claims.sub) {
@@ -149,7 +169,9 @@ export function oidcRoutes(d) {
         if (!/^[A-Za-z0-9_-]{43}$/.test(challenge) || !/^[A-Za-z0-9_-]{16,128}$/.test(astate)) return json(res, 400, { error: 'bad app parameters', code: 'oidc-app' });
         app = { ret, challenge, astate };
       }
-      const flow0 = { mode, app };
+      const rawView = String(q.get('view') ?? q.get('return_hash') ?? '').replace(/^#?\/?/, '');
+      const view = ALLOWED_VIEWS.has(rawView) ? rawView : '';
+      const flow0 = { mode, app, view };
       const wait = throttled(req);
       if (wait) return finishError(res, flow0, 'throttled');
       let uid = null;
@@ -167,7 +189,7 @@ export function oidcRoutes(d) {
       try { meta = await provider.discover(); }
       catch { auditFail(req, 'auth.oidc.fail', { ok: false, msg: 'provider-down' }); return finishError(res, flow0, 'provider'); }
       const state = rand(), nonce = rand(), verifier = rand(48), binding = rand();
-      flows.put(state, { mode, app, uid, nonce, verifier, bind: s256(binding) }, FLOW_TTL_MS, now());
+      flows.put(state, { mode, app, view, uid, nonce, verifier, bind: s256(binding) }, FLOW_TTL_MS, now());
       const u = new URL(meta.authorization_endpoint);
       const p = u.searchParams;
       p.set('response_type', 'code');
@@ -230,6 +252,7 @@ export function oidcRoutes(d) {
         if (flow.mode === 'link') { user.oidc = identity(claims); audit(req, 'auth.oidc.link', { user }); }
         else audit(req, 'auth.oidc.reauth', { user });
         applyRoles(user, roles);
+        applyTenantContext(user, parseTenantClaims(claims), at);
         saveDb();
         return redirect(res, webLanding(flow, 'oidc=' + (flow.mode === 'link' ? 'linked' : 'confirmed')), [clearFlowCookie, ...d.sessionCookie(user, at)]);
       }
@@ -254,6 +277,7 @@ export function oidcRoutes(d) {
         audit(req, 'auth.oidc.create', { user });
       }
       applyRoles(user, accessOf(claims, cfg).roles);
+      applyTenantContext(user, parseTenantClaims(claims), at);
       saveDb();
       audit(req, 'auth.oidc.ok', { user, msg: flow.mode });
       if (flow.mode === 'app') {

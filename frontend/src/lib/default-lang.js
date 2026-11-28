@@ -15,6 +15,7 @@
 // device, pulled by the other, re-derived there and pushed back, round after round. `lang` is
 // only written when someone picks one in Settings, which also clears the mark.
 import { LANGS } from './i18n-core.js'
+import { isEmbeddedMode } from './embedded.js'
 
 const KEYS = Object.keys(LANGS)
 
@@ -51,14 +52,26 @@ function cachedDefaultLang() {
   try { return localStorage.getItem(CACHE_KEY) } catch { return null }
 }
 
+function hostEmbeddedLang(config) {
+  if (!isEmbeddedMode(config)) return null
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('lang') : null
+    return matchLocale(raw)
+  } catch { return null }
+}
+
 /**
  * The language to show this copy in, on this device: its own `lang`, or for a copy that never
- * picked one, what autoLang says. Before the config is in, the default this device last saw
- * stands in for it; with none seen yet the copy's stored language is used unchanged.
+ * picked one, what autoLang says. When running embedded inside a host platform and never manually
+ * overridden (`langAuto === true`), a valid `localStorage.lang` preference from the host wins first.
+ * Before the config is in, the default this device last saw stands in for it; with none seen yet
+ * the copy's stored language is used unchanged.
  */
 export function effectiveLang(S, config, navLangs = browserLangs()) {
   const own = (S && typeof S.lang === 'string' && S.lang) || 'en'
   if (!S || S.langAuto !== true) return own
+  const host = hostEmbeddedLang(config)
+  if (host) return host
   let cfg = config
   if (!cfg) {
     const seen = cachedDefaultLang()

@@ -1,10 +1,20 @@
 /* OIDC sign-in settings, read once from the environment (docs/SELF_HOSTING.md, "Sign in with
  * your identity provider"). Without OIDC_ISSUER and OIDC_CLIENT_ID the feature is off and
  * every /api/oidc route answers 404. */
+import fs from 'node:fs';
 import { parseRoleMap } from '../role-claims.js';
 
 const on = v => /^(1|true|yes|on)$/i.test(String(v || ''));
 const list = v => String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+
+export function readSecretEnv(env, name) {
+  const fileVar = String(env[`${name}_FILE`] || '').trim();
+  if (fileVar) {
+    try { return fs.readFileSync(fileVar, 'utf8').trim(); }
+    catch (e) { console.warn(`${name}_FILE could not be read (${e.message}); falling back to ${name}`); }
+  }
+  return String(env[name] || '');
+}
 
 // The app comes back here and nowhere else (an exact match, no prefixes, no wildcards).
 export const APP_RETURNS = Object.freeze(['opengym://oidc']);
@@ -30,7 +40,7 @@ export function oidcConfig(env, { origin }) {
     problems,
     issuer: issuer.replace(/\/+$/, ''),
     clientId,
-    clientSecret: String(env.OIDC_CLIENT_SECRET || ''),
+    clientSecret: readSecretEnv(env, 'OIDC_CLIENT_SECRET'),
     tokenAuth,
     scopes,
     label: String(env.OIDC_LABEL || '').trim().slice(0, 40) || 'SSO',

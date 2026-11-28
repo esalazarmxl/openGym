@@ -4,6 +4,7 @@ import { api, appBase, remoteAuth } from './api.js'
 import { t } from './i18n.js'
 import { fmtDate } from './format.js'
 import { categoryLabel } from './sharing-api.js'
+import { isFeatureEnabled } from './feature-flags.js'
 
 export const TOKEN_CATEGORIES = [
   { id: 'workouts', max: 'apply' }, { id: 'plans', max: 'apply' }, { id: 'bodyweight', max: 'apply' },
@@ -11,7 +12,7 @@ export const TOKEN_CATEGORIES = [
 ]
 export const TOKEN_DAYS = [7, 30, 90, 365, 0]
 
-export const tokensOn = (config, user, demo) => !!config?.api_tokens && !!user && !demo
+export const tokensOn = (config, user, demo) => isFeatureEnabled(config, 'api_tokens') && !!config?.api_tokens && !!user && !demo
 export const listTokens = () => api('/api/tokens')
 export const createToken = ({ name, scopes, days }) => api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, scopes, days }) })
 export const revokeToken = id => api('/api/tokens/revoke', { method: 'POST', body: JSON.stringify(id ? { id } : {}) })

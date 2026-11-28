@@ -44,6 +44,26 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
   const query = req => new URL(req.url, 'http://x').searchParams;
   const actorOf = (user, viaGrant) => ({ kind: org.grant(viaGrant)?.kind === 'lead' ? 'lead' : 'trainer', id: user.id, name: user.name });
   const label = user => ({ kind: 'trainer', id: user.id, name: user.name });
+  const grantInTenant = (g, tenantId) => {
+    if (!tenantId) return true;
+    const gymTenant = g.gymId ? org.gym(g.gymId)?.tenantId || null : null;
+    return (g.tenantId || gymTenant) === tenantId;
+  };
+  const tenantStaffIds = tenantId => {
+    if (!tenantId) return null;
+    const o = org.get();
+    const gymIds = new Set(o.gyms.filter(g => g.tenantId === tenantId).map(g => g.id));
+    const ids = new Set();
+    for (const s of o.staff) {
+      if (!s.until && (s.tenantId === tenantId || gymIds.has(s.gymId))) ids.add(s.userId);
+    }
+    return ids;
+  };
+  const defaultEquipmentProfile = (gymId, tenantId) => ({
+    gymId, tenantId: tenantId || null, accV: 3, equipment: [], machines: [], kit: [],
+    barDefaults: {}, plates: { kg: {}, lb: {} }, dumbbells: { kg: [], lb: [] }, stackWeights: {},
+    updatedAt: null, updatedBy: null
+  });
 
   /** What `actor` may see of a member per category, and through which grant: read fresh. */
   function access(actor, memberId) {
@@ -122,7 +142,8 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
     'GET /api/trainer/members': guard('trainer.list', async (req, res, user) => {
       const today = todayOf(req);
       const inactiveDays = Math.max(2, Math.min(60, Number(query(req).get('inactive')) || 7));
-      const mine = org.get().grants.filter(g => g.kind === 'trainer' && g.granteeId === user.id && g.status === 'active');
+      const tid = user.activeTenantId || null;
+      const mine = org.get().grants.filter(g => g.kind === 'trainer' && g.granteeId === user.id && g.status === 'active' && grantInTenant(g, tid));
       const members = [];
       for (const g of mine) {
         const m = userById(g.memberId);
@@ -136,8 +157,8 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
         members.push({ grantId: g.id, member: person(m.id), gym: g.gymId ? { id: g.gymId, name: org.gym(g.gymId)?.name || '' } : null,
           levels, paused, since: g.created, summary: sum, exNames: S ? prNames(S, sum) : [] });
       }
-      const requests = org.get().grants.filter(g => g.kind === 'trainer' && g.granteeId === user.id && g.status === 'pending' && userById(g.memberId) && !userById(g.memberId).disabled).length;
-      const roles = org.rolesOf(user.id);
+      const requests = org.get().grants.filter(g => g.kind === 'trainer' && g.granteeId === user.id && g.status === 'pending' && grantInTenant(g, tid) && userById(g.memberId) && !userById(g.memberId).disabled).length;
+      const roles = org.rolesOf(user.id, tid);
       json(res, 200, { today, members, requests,
         leads: roles.staff.filter(s => s.role === 'lead').map(s => ({ id: s.gymId, name: org.gym(s.gymId)?.name || '' })) });
     }),
@@ -156,7 +177,9 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
         const status = nutrition.status(member.id);
         nut = { status, ...(status === 'ok' ? { summary: await nutrition.getSummary(member.id) } : {}) };
       }
-      const proj = project(S, acc.levels, { today, before, limit: Number(q.get('limit')) || 20, nutrition: nut });
+      const tid = user.activeTenantId || null;
+      const allowedActorIds = tid ? tenantStaffIds(tid) : null;
+      const proj = project(S, acc.levels, { today, before, limit: Number(q.get('limit')) || 20, nutrition: nut, allowedActorIds });
       // What this person did here: their comments, suggestions and changes, as long as they still see the member.
       const inbox = log.inbox(member.id);
       const comments = acc.levels.workouts !== 'off' ? inbox.filter(i => i.kind === 'comment' && i.from?.id === user.id)
@@ -166,6 +189,7 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       const changes = log.undos(member.id).filter(u => u.by?.id === user.id && !u.accepted).slice(-20)
         .map(u => ({ id: u.id, at: u.at, summary: u.summary, undoneAt: u.undoneAt || null }));
       const grants = org.get().grants.filter(g => g.memberId === member.id && g.status === 'active'
+        && grantInTenant(g, tid)
         && ((g.kind === 'trainer' && g.granteeId === user.id) || (g.kind === 'lead' && org.staffOf(g.granteeId, user.id, 'lead'))))
         .map(g => ({ id: g.id, kind: g.kind, gym: g.gymId ? { id: g.gymId, name: org.gym(g.gymId)?.name || '' } : null, since: g.created, paused: pausedWhy(g) }));
       // Each category shown once in the member's log for today, by whoever's grant let it through.
@@ -309,12 +333,14 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       if (!may?.ok) return json(res, 404, { error: 'no such gym', code: 'not-found' });
       const today = todayOf(req);
       const o = org.get();
+      const tid = user.activeTenantId || null;
+      const inTenant = r => !tid || !r.tenantId || r.tenantId === tid;
       const live = r => !r.until;
-      const trainerIds = o.staff.filter(s => s.gymId === gid && s.role === 'trainer' && live(s)).map(s => s.userId);
-      const gymGrants = o.grants.filter(g => g.gymId === gid && g.status === 'active');
+      const trainerIds = o.staff.filter(s => s.gymId === gid && s.role === 'trainer' && live(s) && inTenant(s)).map(s => s.userId);
+      const gymGrants = o.grants.filter(g => g.gymId === gid && g.status === 'active' && inTenant(g));
       const trainers = trainerIds.map(id => ({ ...person(id), members: gymGrants.filter(g => g.kind === 'trainer' && g.granteeId === id).length }));
       const members = [];
-      for (const m of o.memberships.filter(x => x.gymId === gid && live(x))) {
+      for (const m of o.memberships.filter(x => x.gymId === gid && live(x) && inTenant(x))) {
         const u = userById(m.userId);
         if (!u || u.disabled) continue;
         const lead = gymGrants.find(g => g.kind === 'lead' && g.memberId === u.id);
@@ -329,6 +355,31 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       }
       const codes = org.codesOf(user.id).filter(c => c.kind === 'gym' && c.gymId === gid).map(c => ({ id: c.id, uses: c.uses, maxUses: c.maxUses, expires: c.expires }));
       json(res, 200, { gym: gymCard(gid), leadMode: org.leadMode, today, trainers, members, codes, iAmTrainer: !!org.staffOf(gid, user.id, 'trainer') });
+    }),
+
+    'GET /api/gym/{gymId}/equipment': guard('trainer.list', async (req, res, user) => {
+      const gid = idOf(req.gymId);
+      const may = gid ? perms.can(user, 'gym:equipment:read', { gymId: gid }) : null;
+      if (!may?.ok) return json(res, 404, { error: 'no such gym', code: 'not-found' });
+      const g = org.gym(gid);
+      const tenantId = g?.tenantId || user.activeTenantId || null;
+      const prof = org.getEquipmentProfile(gid, tenantId) || defaultEquipmentProfile(gid, tenantId);
+      json(res, 200, prof);
+    }),
+
+    'PUT /api/gym/{gymId}/equipment': guard('trainer.answer', async (req, res, user) => {
+      const gid = idOf(req.gymId);
+      const may = gid ? perms.can(user, 'gym:equipment:write', { gymId: gid }) : null;
+      if (!may?.ok) {
+        const status = may?.status === 403 ? 403 : 404;
+        return json(res, status, { error: status === 403 ? 'you cannot edit equipment for this gym' : 'no such gym', code: status === 403 ? 'forbidden' : 'not-found' });
+      }
+      const body = await readBody(req);
+      const g = org.gym(gid);
+      const tenantId = g?.tenantId || user.activeTenantId || null;
+      const saved = org.setEquipmentProfile(gid, tenantId, body, user.id);
+      audit(req, 'gym.equipment.update', { user, msg: g?.name || gid });
+      json(res, 200, saved);
     }),
 
     'POST /api/gym/code': guard('trainer.code', async (req, res, user) => {

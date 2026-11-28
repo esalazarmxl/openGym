@@ -1,6 +1,7 @@
 import { offlineBuild } from '../lib/build-caps.js'
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Navigate, useNavigate, useLocation } from 'react-router-dom'
+import { isFeatureEnabled } from '../lib/feature-flags.js'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { t } from '../lib/i18n.js'
@@ -117,6 +118,7 @@ export default function IntegrationsPage({ android = false, ios = false }) {
   const nav = useNavigate()
   const user = useStore(s => s.user)
   const config = useStore(s => s.config)
+  if (!isFeatureEnabled(config, 'integrations')) return <Navigate to="/settings" replace />
   const coachLocal = useStore(s => s.coachLocal)
   const toast = useUI(s => s.toast)
   const fileRef = useRef(null)
@@ -133,6 +135,8 @@ export default function IntegrationsPage({ android = false, ios = false }) {
   useEffect(() => { if (tokens) getCalendar().then(setCalendarState).catch(() => {}) }, [tokens])
   const ctx = {
     offline: offlineBuild(), webdav, tokens, calendar, nutrition,
+    icsCalendar: isFeatureEnabled(config, 'ics_calendar'),
+    mcp: isFeatureEnabled(config, 'mcp'),
     mobile: MOBILE, platform, user, demo: DEMO, admin: !!user?.admin, health, server: server.data, offered,
     mod: id => isOn(S, id),
     coach: coachAvailable(config, user, { demo: DEMO }), coachMode: coachLocal?.mode === 'server' || coachLocal?.mode === 'byok' ? coachLocal.mode : null,

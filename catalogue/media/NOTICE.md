@@ -1,9 +1,34 @@
-# Exercise media: licence notice
+# Exercise Media Notice
 
-The stills (`still/`) and animations (`clip/`) in this folder are licensed to openGym by Gym visual
-and are **not** covered by openGym's AGPL.
+All commercial GymVisual media assets previously included in upstream openGym were removed from this repository.
 
-© Aliaksandr Makatserchyk, Gym visual, gymvisual.com (reuse is governed by Gym visual's Terms & Conditions; obtain your own license there before reusing the media). NOTICE TO DEVELOPERS: The exercise animations included in this project are provided strictly for use within the openGym application. Third parties have no rights to reuse, extract, or integrate these media assets into independent apps, websites, or commercial products. To use these animations for your own software, you must obtain a license directly from gymvisual.com.
+## Public-Domain Exercise Photographs (`free-exercise-db`)
 
-They are 180×180 px at most. Don't copy them out of openGym, hotlink them or feed them to any AI
-system. See [NOTICE.md](../../NOTICE.md) for the full picture.
+Bundled exercise photographs in `catalogue/media/frames/` are sourced from [**yuhonas/free-exercise-db**](https://github.com/yuhonas/free-exercise-db) and are dedicated to the public domain under **The Unlicense**:
+
+```text
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <https://unlicense.org>
+```

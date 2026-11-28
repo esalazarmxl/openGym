@@ -1,14 +1,9 @@
 // The pictures on a printed plan (#817): one still per exercise, like the paper plan a gym hands
 // out. lib/plan-share.js planPrintHTML lays them out; this file finds and loads them.
 //
-// LICENCE. The catalogue's pictures are licensed from Gym visual (catalogue/media/NOTICE.md).
-// What may go on paper is what the web app and every self-hosted server already serve: the
-// 180 px stills (lib/exercises.js imgSrc, exercise-media/still/). Never an animation, never an
-// asset pack, never the larger files the store apps carry: those exist only inside the app
-// package, and a PDF is a file anyone can pass on. So the source here is always imgSrc, on the
-// phone too, and every loaded file is decoded and refused when it is larger than 180 px on either
-// side (a fork or a build that pointed IMG_BASE at bigger files prints text instead). When a
-// catalogue picture is on the page, the licence's attribution goes at the end of it (MEDIA_CREDIT).
+// Bundled exercise photographs come from free-exercise-db (The Unlicense / Public Domain,
+// catalogue/media/NOTICE.md), or from an optional operator-mounted still/ pack (180 px max).
+// When a catalogue picture is on the page, the attribution goes at the end of it (MEDIA_CREDIT).
 //
 // A custom exercise's own photo (or a video's poster frame) is the person's, and prints too.
 //
@@ -28,9 +23,8 @@ export const PRINT_PICTURES_TIMEOUT_MS = 8000
 const CUSTOM_MAX_BYTES = 1.5 * 1024 * 1024
 const CONCURRENCY = 4
 
-// The attribution the media licence asks for, word for word as Settings shows it (agreement §8c),
-// so it is not translated.
-export const MEDIA_CREDIT = 'Exercise media © Aliaksandr Makatserchyk, Gym visual, gymvisual.com. Media licensed for use in openGym only.'
+// Public-domain attribution for bundled catalogue photographs (free-exercise-db, Unlicense).
+export const MEDIA_CREDIT = 'Exercise photographs from free-exercise-db (Unlicense / Public Domain).'
 
 // A grey square: the stand-in the layout check (scripts/pdf/render-samples.mjs) and the tests
 // print in place of every picture, so a page can be looked at without the licensed files.

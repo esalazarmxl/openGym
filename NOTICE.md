@@ -46,22 +46,41 @@ SOFTWARE.
 
 ## Exercise media (stills and animations)
 
-The exercise stills and animations in `catalogue/media/` (and inside the published container
-images and app packages) are licensed to openGym by Gym visual. **They are not covered by
-openGym's AGPL** and not by any licence of the exercise text below.
+All commercial GymVisual media assets (`catalogue/media/still/*.webp` and `catalogue/media/clip/*.mp4`)
+were removed from this repository on 2026-11-26 so that no third-party proprietary or non-commercial-restricted
+media assets are bundled or redistributed.
 
-> © Aliaksandr Makatserchyk, Gym visual, gymvisual.com (reuse is governed by Gym visual's Terms & Conditions; obtain your own license there before reusing the media). NOTICE TO DEVELOPERS: The exercise animations included in this project are provided strictly for use within the openGym application. Third parties have no rights to reuse, extract, or integrate these media assets into independent apps, websites, or commercial products. To use these animations for your own software, you must obtain a license directly from gymvisual.com.
+The bundled exercise photographs in `catalogue/media/frames/` are sourced from
+[**yuhonas/free-exercise-db**](https://github.com/yuhonas/free-exercise-db), dedicated to the public
+domain under **The Unlicense** (reproduced below). Self-hosted operators may optionally mount their own
+separately licensed media pack into `/usr/share/nginx/html/exercise-media/` at runtime.
 
-What that means in practice:
+```
+This is free and unencumbered software released into the public domain.
 
-- The repository, websites and self-hosted servers carry the media at 180×180 px at most. Larger
-  versions exist only inside the compiled openGym app packages.
-- There is no public API, CDN or downloadable media pack. Don't hotlink the files or copy them out
-  of this repository or a running instance.
-- A non-commercial fork of openGym may keep the unmodified 180 px media together with this notice.
-  A commercial fork, or any other use, needs its own licence from [gymvisual.com](https://gymvisual.com/).
-- The media may not be used to train, prompt or feed any AI system, or as a basis for generated
-  images, animations or video.
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <https://unlicense.org>
+```
 
 ## Exercise text (names, muscles, descriptions, instructions)
 
@@ -186,3 +205,14 @@ store requires for a feature (such as Google Play services' Wearable Data Layer 
 system frameworks), without the Corresponding Source of those libraries. Everything else stays
 under the AGPL: openGym's own source, including the code that talks to these libraries, must
 remain available as the license requires.
+
+## Self-hosted UI fonts — Inter & Outfit
+
+openGym self-hosts WOFF2 font files (`frontend/public/fonts/inter-latin-*.woff2` and
+`frontend/public/fonts/outfit-latin-*.woff2`) so typography stays completely offline-ready with
+zero external Google Fonts requests:
+
+- **Inter** (Copyright 2020 The Inter Project Authors, <https://github.com/rsms/inter>), licensed
+  under the **SIL Open Font License, Version 1.1** (<https://scripts.sil.org/OFL>).
+- **Outfit** (Copyright 2021 The Outfit Project Authors, <https://github.com/Outfitio/Outfit-Fonts>),
+  licensed under the **SIL Open Font License, Version 1.1** (<https://scripts.sil.org/OFL>).

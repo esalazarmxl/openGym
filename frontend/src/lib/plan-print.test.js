@@ -167,7 +167,7 @@ describe('planPrintHTML with pictures', () => {
       expect(html).toContain('<div class="ex">')
       expect(html).not.toContain('class="g-row"')
       expect(html).not.toContain('<img')
-      expect(html).not.toContain('Makatserchyk')
+      expect(html).not.toContain('free-exercise-db')
     }
   })
 
@@ -212,9 +212,9 @@ describe('planPrintHTML with pictures', () => {
   it('prints the media credit only when a catalogue picture is on the page', () => {
     const html = planPrintHTML(S3, '', { pictures: { '0025': P } })
     expect(text(html)).toContain(MEDIA_CREDIT)
-    expect(MEDIA_CREDIT).toContain('© Aliaksandr Makatserchyk, Gym visual, gymvisual.com')
+    expect(MEDIA_CREDIT).toContain('free-exercise-db')
     // A picture for an exercise that is not on the page does not count.
-    expect(planPrintHTML(S3, '', { pictures: { '0001': P } })).not.toContain('Makatserchyk')
+    expect(planPrintHTML(S3, '', { pictures: { '0001': P } })).not.toContain('free-exercise-db')
   })
 
   it('a custom exercise\'s own photo prints without the catalogue credit', () => {
@@ -223,8 +223,8 @@ describe('planPrintHTML with pictures', () => {
       const S5 = { unit: 'kg', week: {}, routines: [{ id: 'm', name: 'Mine', ex: [{ id: 'c_mine', sets: 3, reps: 8 }, { id: '0025', sets: 3, reps: 5 }] }] }
       const html = planPrintHTML(S5, '', { routineId: 'm', pictures: { c_mine: 'data:image/jpeg;base64,AAAA' } })
       expect(html).toContain('<img src="data:image/jpeg;base64,AAAA"')
-      expect(html).not.toContain('Makatserchyk')
-      expect(planPrintHTML(S5, '', { routineId: 'm', pictures: { c_mine: P, '0025': P } })).toContain('Makatserchyk')
+      expect(html).not.toContain('free-exercise-db')
+      expect(planPrintHTML(S5, '', { routineId: 'm', pictures: { c_mine: P, '0025': P } })).toContain('free-exercise-db')
     } finally { registerCustom([]) }
   })
 
@@ -258,7 +258,7 @@ describe('printPlan', () => {
     const [html, name] = printDocument.mock.calls[0]
     expect(name).toBe('Push day')
     expect(html).toContain('class="g-row"')
-    expect(html).toContain('Makatserchyk')
+    expect(html).toContain('free-exercise-db')
     await printPlan(S, 'Ana', { loadPictures })
     expect(loadPictures).toHaveBeenCalledOnce()
     expect(printDocument.mock.calls[1][1]).toBe('Weekly Training Plan')

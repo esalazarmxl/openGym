@@ -30,6 +30,7 @@ import { useMediaPicker } from './CustomMediaField.jsx'
 import { useMediaUrl, CustomThumb } from './CustomMedia.jsx'
 import { Button, Row, Switch } from './ui.jsx'
 import Icon from './Icon.jsx'
+import { isFeatureEnabled } from '../lib/feature-flags.js'
 import { isOn } from '../lib/modules.js'
 
 const toast = m => useUI.getState().toast(m)
@@ -68,8 +69,9 @@ function FilmSetSheet({ at, title, close }) {
   const serverKeeps = !!user && !!config?.media?.sets
   const serverLacks = !!user && !!config && !config.media?.sets
   // A set video is kept here even where the server takes none (filmsLocally marks it), so only
-  // a browser that cannot keep a file at all stops it.
-  const canAdd = storable && !busy
+  // a browser that cannot keep a file at all or disabled member uploads stops it.
+  const uploadsOn = isFeatureEnabled(config, 'member_media_uploads')
+  const canAdd = storable && !busy && uploadsOn
 
   const onFile = async ev => {
     const file = ev.target.files && ev.target.files[0]

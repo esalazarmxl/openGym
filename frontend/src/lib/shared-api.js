@@ -4,12 +4,13 @@
 // guests and phones on their own never call any of it.
 import { api, apiBlob } from './api.js'
 import { t } from './i18n.js'
+import { isFeatureEnabled } from './feature-flags.js'
 
 const send = (method, path, body, headers) => api(path, { method, body: JSON.stringify(body || {}), ...(headers ? { headers } : {}) })
 
 /** The `shared` block of /api/config, or null: no block means this server has no library. */
 export const libraryOf = config => (config?.shared && Array.isArray(config.shared.types) ? config.shared : null)
-export const libraryOn = (config, user) => !!user && !user.guest && !!libraryOf(config)
+export const libraryOn = (config, user) => isFeatureEnabled(config, 'library') && !!user && !user.guest && !!libraryOf(config)
 
 export function listShared({ type, q, sort = 'new', lang, mine, cursor, ex } = {}) {
   const p = new URLSearchParams()

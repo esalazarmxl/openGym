@@ -43,7 +43,7 @@ const FILE = path.join(DATA, 'coach.json');
  * So the runtime gets its own mount, and the backup instructions stay true rather than being
  * quietly wrong about what they capture. */
 export const CREDENTIAL_HOME = process.env.COACH_CREDENTIAL_DIR || '/coach-auth';
-export const COACH_DISABLED = /^(1|true|yes|on)$/i.test(process.env.COACH_DISABLED || '');
+export const COACH_DISABLED = /^(1|true|yes|on)$/i.test(process.env.COACH_DISABLED || '') || /^(0|false|no|off)$/i.test(process.env.COACH_ENABLED || '');
 
 // Providers this build can drive. `runtime` is what the adapter runs. Adding one is an adapter
 // file plus a row here — nothing else in the codebase branches on provider identity. The real

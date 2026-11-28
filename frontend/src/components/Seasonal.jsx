@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from 'react'
 import { useStore } from '../store/useStore.js'
 import { activeSeason, seasonInWorkout } from '../lib/seasonal.js'
 import { useTourRunning } from '../lib/tour.js'
+import { isFeatureEnabled } from '../lib/feature-flags.js'
 
 /* The main bundle's side of the seasonal themes (lib/seasonal.js): two tiny components that render
    nothing at all unless a theme is showing, and only then fetch its module (seasonal/<id>.jsx,
@@ -20,7 +21,7 @@ const modOf = id => (mods[id] ||= {
 
 // The app tour pauses the theme while it runs: nothing crawls across a spotlight.
 const useSeason = () => {
-  const id = useStore(s => activeSeason(s.S))
+  const id = useStore(s => (isFeatureEnabled(s.config, 'seasonal_themes') ? activeSeason(s.S) : null))
   return useTourRunning() ? null : id
 }
 
@@ -62,6 +63,7 @@ export function SeasonDeco({ spot, workout = false }) {
     fetches the theme's module first. Only while that theme shows: a theme out of season, or not
     there yet (Christmas before 1 December 2026), loads nothing and opens nothing. */
 export function openSeasonal(id, what) {
-  if (!LOADERS[id] || activeSeason(useStore.getState().S) !== id) return Promise.resolve(false)
+  const st = useStore.getState()
+  if (!isFeatureEnabled(st.config, 'seasonal_themes') || !LOADERS[id] || activeSeason(st.S) !== id) return Promise.resolve(false)
   return LOADERS[id]().then(m => (m.open ? m.open(what) : false))
 }

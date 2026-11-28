@@ -87,9 +87,25 @@ export function build(opts, root = ROOT) {
   }
   const names = loadNames(path.join(root, 'catalogue'), [...allIds])
 
-  // The licensed stills: 180 px, only the ones these pages show, and the notice beside them.
-  for (const id of allIds) fs.copyFileSync(path.join(root, 'catalogue/media/still', id + '.webp'), path.join(out, 'media', id + '.webp'))
-  fs.copyFileSync(path.join(root, 'catalogue/media/NOTICE.md'), path.join(out, 'media/NOTICE.md'))
+  // Bundled exercise stills: copy frame 0 from free-exercise-db (or still/<id>.webp if mounted) when present.
+  let copiedMedia = 0
+  const mediaFiles = {}
+  for (const id of allIds) {
+    const webp = path.join(root, 'catalogue/media/still', id + '.webp')
+    const jpg = path.join(root, 'catalogue/media/frames', id, '0.jpg')
+    if (fs.existsSync(webp)) {
+      fs.copyFileSync(webp, path.join(out, 'media', id + '.webp'))
+      mediaFiles[id] = `${id}.webp`
+      copiedMedia++
+    } else if (fs.existsSync(jpg)) {
+      fs.copyFileSync(jpg, path.join(out, 'media', id + '.jpg'))
+      mediaFiles[id] = `${id}.jpg`
+      copiedMedia++
+    }
+  }
+  if (fs.existsSync(path.join(root, 'catalogue/media/NOTICE.md'))) {
+    fs.copyFileSync(path.join(root, 'catalogue/media/NOTICE.md'), path.join(out, 'media/NOTICE.md'))
+  }
 
   // Module imports carry the same stamp as the pages' own links, so a new build is never half cached.
   for (const f of assetFiles) {
@@ -97,11 +113,11 @@ export function build(opts, root = ROOT) {
     fs.writeFileSync(path.join(out, 'assets', f), text)
   }
 
-  write('index.html', listPage(ctx, routines))
+  write('index.html', listPage(ctx, routines, mediaFiles))
   write('submit/index.html', submitPage(ctx, LANGS))
   for (const r of routines) {
     const links = r.sessions.map((_, i) => dayLink(r, i, cat))
-    write(`${r.slug}/index.html`, routinePage(ctx, r, { cat, names, links, related: relatedTo(r, routines) }))
+    write(`${r.slug}/index.html`, routinePage(ctx, r, { cat, names, links, related: relatedTo(r, routines), mediaFiles }))
     write(`plans/${r.slug}.opengym-plan.json`, JSON.stringify(planFile(r, cat), null, 2) + '\n')
   }
 
@@ -124,7 +140,7 @@ ${routines.map(r => `  <url><loc>${esc(ctx.url(r.slug + '/'))}</loc><lastmod>${r
 </urlset>
 `)
   if (opts.lite) fs.writeFileSync(opts.lite, liteJSON(cat))
-  return { routines, out, entries, media: allIds.size }
+  return { routines, out, entries, media: copiedMedia }
 }
 const SOURCE_ORDER = { community: 0, opengym: 1, starter: 2 }
 

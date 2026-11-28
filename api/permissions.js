@@ -35,10 +35,32 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
   const o = () => org.get();
   const usable = u => !!u && !u.disabled;
   const live = r => !r.until;
+  const gymTenantOk = (actor, g) => {
+    if (!g) return false;
+    const actorTenant = actor?.activeTenantId || null;
+    const gymTenant = g.tenantId || null;
+    if (actorTenant || gymTenant) return actorTenant === gymTenant;
+    return true;
+  };
+  const grantTenantOk = (actor, g) => {
+    const actorTenant = actor?.activeTenantId || null;
+    const grantTenant = g?.tenantId || null;
+    if (grantTenant) return actorTenant === grantTenant;
+    if (g?.gymId) return gymTenantOk(actor, activeGym(g.gymId));
+    return true;
+  };
   const activeGym = gid => { const g = o().gyms.find(x => x.id === gid); return g && !g.disabled ? g : null; };
-  const hasStaff = (gid, uid, role) => !!activeGym(gid) && o().staff.some(s => s.gymId === gid && s.userId === uid && s.role === role && live(s));
+  const hasStaff = (gid, uid, role, actor = null) => {
+    const g = activeGym(gid);
+    if (!g || (actor && !gymTenantOk(actor, g))) return false;
+    return o().staff.some(s => s.gymId === gid && s.userId === uid && s.role === role && live(s) && (!s.tenantId || !g.tenantId || s.tenantId === g.tenantId));
+  };
   const isMember = (gid, uid) => o().memberships.some(m => m.gymId === gid && m.userId === uid && live(m));
-  const inGym = (gid, uid) => !!activeGym(gid) && (isMember(gid, uid) || o().staff.some(s => s.gymId === gid && s.userId === uid && live(s)));
+  const inGym = (gid, uid, actor = null) => {
+    const g = activeGym(gid);
+    if (!g || (actor && !gymTenantOk(actor, g))) return false;
+    return isMember(gid, uid) || o().staff.some(s => s.gymId === gid && s.userId === uid && live(s));
+  };
   const freeTrainer = uid => o().trainers.some(t => t.userId === uid && live(t));
 
   /** The highest level `actor` holds on `memberId`'s `category`, through which grant, read fresh. */
@@ -46,13 +68,14 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
     let best = 0, via = null;
     for (const g of o().grants) {
       if (g.memberId !== memberId || g.status !== 'active') continue;
+      if (!grantTenantOk(actor, g)) continue;
       let holds = false;
       if (g.kind === 'trainer' && g.granteeId === actor.id) {
         // A studio grant lives as long as the trainer works there and the gym is on; a private one
         // as long as an admin allows them to train freely.
-        holds = g.gymId ? hasStaff(g.gymId, actor.id, 'trainer') : freeTrainer(actor.id);
+        holds = g.gymId ? hasStaff(g.gymId, actor.id, 'trainer', actor) : freeTrainer(actor.id);
       } else if (g.kind === 'lead') {
-        holds = hasStaff(g.granteeId, actor.id, 'lead') && isMember(g.granteeId, memberId);
+        holds = hasStaff(g.granteeId, actor.id, 'lead', actor) && isMember(g.granteeId, memberId);
       }
       if (!holds) continue;
       // The lead row is never more than view, whatever ended up stored.
@@ -82,9 +105,10 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
     if (f.sharing === false) return NO('off', 404);
     const item = subject?.item || null;
     const gid = item ? item.gymId || null : subject?.gymId || null;
-    if (gid && !activeGym(gid)) return NO('not-found', 404);
+    const g = gid ? activeGym(gid) : null;
+    if (gid && (!g || (!isAdmin(actor) && !gymTenantOk(actor, g)))) return NO('not-found', 404);
     const ownsIt = !!item && item.owner === actor.id;
-    const seesGym = !gid || inGym(gid, actor.id) || isAdmin(actor);
+    const seesGym = !gid || inGym(gid, actor.id, actor) || isAdmin(actor);
     switch (action) {
       case 'library:read':
         if (!seesGym) return NO('not-found', 404);
@@ -95,7 +119,7 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
         return YES('view');
       case 'library:publish':
         if (actor.share?.banned) return NO('banned');
-        if (gid && !inGym(gid, actor.id)) return NO('not-in-gym');
+        if (gid && !inGym(gid, actor.id, actor)) return NO('not-in-gym');
         return YES('apply');
       case 'library:edit':
         if (!item) return NO('not-found', 404);
@@ -104,7 +128,7 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
         return YES('apply');
       case 'library:moderate':
         if (isAdmin(actor)) return YES('apply', 'admin');
-        if (item?.gymId && hasStaff(item.gymId, actor.id, 'lead')) return YES('apply', 'lead');
+        if (item?.gymId && hasStaff(item.gymId, actor.id, 'lead', actor)) return YES('apply', 'lead');
         return NO('forbidden');
     }
     return NO('unknown-action', 400);
@@ -130,27 +154,57 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
       case 'gym:manage':
         if (!f.trainers) return NO('off', 404);
         return isAdmin(actor) ? YES('apply', 'admin') : NO('forbidden');
-      case 'gym:staff':
+      case 'gym:staff': {
         if (!f.trainers) return NO('off', 404);
         if (isAdmin(actor)) return YES('apply', 'admin');
+        const g = activeGym(subject?.gymId);
+        if (!g || !gymTenantOk(actor, g)) return NO('not-found', 404);
         // Leads add and remove trainers in their own gym, never other leads.
-        if (subject?.role === 'trainer' && hasStaff(subject.gymId, actor.id, 'lead')) return YES('apply', 'lead');
+        if (subject?.role === 'trainer' && hasStaff(subject.gymId, actor.id, 'lead', actor)) return YES('apply', 'lead');
         return NO('forbidden');
-      case 'gym:view':
+      }
+      case 'gym:view': {
         if (!f.trainers) return NO('off', 404);
         if (isAdmin(actor)) return YES('view', 'admin');
-        return inGym(subject?.gymId, actor.id) ? YES('view') : NO('not-found', 404);
+        return inGym(subject?.gymId, actor.id, actor) ? YES('view') : NO('not-found', 404);
+      }
       case 'gym:members':
         if (!f.trainers) return NO('off', 404);
-        return hasStaff(subject?.gymId, actor.id, 'lead') ? YES('view', 'lead') : NO('not-found', 404);
-      case 'gym:invite':
+        return hasStaff(subject?.gymId, actor.id, 'lead', actor) ? YES('view', 'lead') : NO('not-found', 404);
+      case 'gym:invite': {
         // A gym's join code (GY-…) comes from its leads: joining is between the member and the gym.
         if (!f.trainers) return NO('off', 404);
-        return hasStaff(subject?.gymId, actor.id, 'lead') ? YES('apply', 'lead') : NO('not-lead');
+        const g = activeGym(subject?.gymId);
+        if (!g || !gymTenantOk(actor, g)) return NO('not-found', 404);
+        return hasStaff(subject?.gymId, actor.id, 'lead', actor) ? YES('apply', 'lead') : NO('not-lead');
+      }
+      case 'gym:equipment:read': {
+        if (!f.trainers) return NO('off', 404);
+        const g = activeGym(subject?.gymId);
+        if (!g) return NO('not-found', 404);
+        if (isAdmin(actor)) return YES('view', 'admin');
+        return inGym(g.id, actor.id, actor) ? YES('view') : NO('not-found', 404);
+      }
+      case 'gym:equipment:write': {
+        if (!f.trainers) return NO('off', 404);
+        const g = activeGym(subject?.gymId);
+        if (!g) return NO('not-found', 404);
+        if (isAdmin(actor)) return YES('apply', 'admin');
+        if (!inGym(g.id, actor.id, actor)) return NO('not-found', 404);
+        const leadRow = o().staff.find(s => s.gymId === g.id && s.userId === actor.id && s.role === 'lead' && live(s));
+        if (leadRow && (g.tenantId ? leadRow.canManageEquipment === true : leadRow.canManageEquipment !== false)) {
+          return YES('apply', 'lead');
+        }
+        return NO('forbidden', 403);
+      }
       case 'trainer:invite': {
         if (!f.trainers) return NO('off', 404);
         const gid = subject?.gymId || null;
-        if (gid) return hasStaff(gid, actor.id, 'trainer') ? YES('apply', 'staff') : NO('not-trainer');
+        if (gid) {
+          const g = activeGym(gid);
+          if (!g || !gymTenantOk(actor, g)) return NO('not-found', 404);
+          return hasStaff(gid, actor.id, 'trainer', actor) ? YES('apply', 'staff') : NO('not-trainer');
+        }
         return freeTrainer(actor.id) ? YES('apply', 'free') : NO('not-trainer');
       }
     }

@@ -23,14 +23,94 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { atomicWrite } from '../durable.js';
-import { cleanScopes, leadScopes, leadModeOf, sharesNothing } from './scopes.js';
+import { cleanScopes, leadScopes, leadModeOf, sharesNothing, TRAINER_DEFAULTS } from './scopes.js';
 import { consentRecord } from '../consent.js';
 
 const DAY = 86400000;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols, no 0/O/1/I
-const empty = () => ({ v: 1, gyms: [], staff: [], trainers: [], memberships: [], grants: [], consents: [], codes: [] });
+const empty = () => ({ v: 1, gyms: [], staff: [], trainers: [], memberships: [], grants: [], consents: [], codes: [], equipmentProfiles: {} });
 const id = prefix => prefix + crypto.randomBytes(9).toString('base64url');
-const LISTS = Object.keys(empty()).filter(k => k !== 'v');
+const LISTS = ['gyms', 'staff', 'trainers', 'memberships', 'grants', 'consents', 'codes'];
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+function sanitizeNumMap(obj, { integer = false, min = 0, maxKeys = 40 } = {}) {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(obj)) {
+    if (count >= maxKeys) break;
+    const key = String(k).trim().slice(0, 32);
+    const n = Number(v);
+    if (!key || !Number.isFinite(n) || n < min) continue;
+    out[key] = integer ? Math.floor(n) : n;
+    count++;
+  }
+  return out;
+}
+
+function sanitizeNumList(arr, { min = 0.1, maxItems = 100 } = {}) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  for (const v of arr) {
+    if (out.length >= maxItems) break;
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= min) out.push(n);
+  }
+  return out;
+}
+
+function sanitizeStrList(arr, { maxItems = 200, maxLen = 64 } = {}) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const v of arr) {
+    if (out.length >= maxItems) break;
+    if (typeof v !== 'string') continue;
+    const s = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLen);
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+function sanitizeEquipmentProfile(gymId, tenantId, profile, updatedBy, nowMs) {
+  const p = profile && typeof profile === 'object' && !Array.isArray(profile) ? profile : {};
+  const stackWeights = {};
+  if (p.stackWeights && typeof p.stackWeights === 'object' && !Array.isArray(p.stackWeights)) {
+    let count = 0;
+    for (const [mid, spec] of Object.entries(p.stackWeights)) {
+      if (count >= 100) break;
+      const k = String(mid).trim().slice(0, 64);
+      if (!k || !spec || typeof spec !== 'object' || Array.isArray(spec)) continue;
+      const step = Number(spec.step);
+      const max = Number(spec.max);
+      if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(max) || max < 0) continue;
+      stackWeights[k] = { unit: spec.unit === 'lb' ? 'lb' : 'kg', step, max };
+      count++;
+    }
+  }
+  return {
+    gymId,
+    tenantId: tenantId || null,
+    accV: Number.isInteger(p.accV) && p.accV > 0 ? p.accV : 3,
+    equipment: sanitizeStrList(p.equipment),
+    machines: sanitizeStrList(p.machines),
+    kit: sanitizeStrList(p.kit),
+    barDefaults: sanitizeNumMap(p.barDefaults, { min: 0, maxKeys: 40 }),
+    plates: {
+      kg: sanitizeNumMap(p.plates?.kg, { integer: true, min: 0, maxKeys: 40 }),
+      lb: sanitizeNumMap(p.plates?.lb, { integer: true, min: 0, maxKeys: 40 })
+    },
+    dumbbells: {
+      kg: sanitizeNumList(p.dumbbells?.kg),
+      lb: sanitizeNumList(p.dumbbells?.lb)
+    },
+    stackWeights,
+    updatedAt: new Date(nowMs).toISOString(),
+    updatedBy: typeof updatedBy === 'string' ? updatedBy.slice(0, 128) : ''
+  };
+}
 
 export class OrgError extends Error {
   constructor(status, code, message, extra) { super(message); this.status = status; this.code = code; this.extra = extra; }
@@ -59,7 +139,12 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
   function load() {
     if (!file) return empty();
     const parse = t => { const v = JSON.parse(t); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object'); return v; };
-    const fill = v => { for (const k of LISTS) if (!Array.isArray(v[k])) v[k] = []; v.v = 1; return v; };
+    const fill = v => {
+      for (const k of LISTS) if (!Array.isArray(v[k])) v[k] = [];
+      if (!v.equipmentProfiles || typeof v.equipmentProfiles !== 'object' || Array.isArray(v.equipmentProfiles)) v.equipmentProfiles = {};
+      v.v = 1;
+      return v;
+    };
     let raw;
     try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return empty(); throw e; }
     try { return fill(parse(raw)); } catch (err) {
@@ -103,11 +188,12 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
     if (lead && lead.pairId === g.id) delete lead.pairId;
     delete g.pairId;
   }
-  function rolesOf(uid) {
+  function rolesOf(uid, tenantId = null) {
+    const inTenant = r => !tenantId || r.tenantId === tenantId || gym(r.gymId)?.tenantId === tenantId;
     return {
       freeTrainer: isFreeTrainer(uid),
-      staff: org.staff.filter(s => s.userId === uid && live(s)).map(s => ({ gymId: s.gymId, role: s.role, since: s.since })),
-      memberOf: org.memberships.filter(m => m.userId === uid && live(m)).map(m => m.gymId)
+      staff: org.staff.filter(s => s.userId === uid && live(s) && inTenant(s)).map(s => ({ gymId: s.gymId, role: s.role, since: s.since, ...(s.canManageEquipment !== undefined ? { canManageEquipment: !!s.canManageEquipment } : {}), ...(s.canAssignWorkouts !== undefined ? { canAssignWorkouts: !!s.canAssignWorkouts } : {}) })),
+      memberOf: org.memberships.filter(m => m.userId === uid && live(m) && inTenant(m)).map(m => m.gymId)
     };
   }
 
@@ -394,6 +480,233 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
         }
       });
       return rolesOf(uid);
+    },
+
+    /* ---------- multi-tenant sync, equipment profiles & offboarding ---------- */
+    upsertTenantGym({ id: gid, name, tenantId, contact = '', disabled = false }) {
+      if (typeof tenantId !== 'string' || !tenantId.trim()) throw new OrgError(400, 'bad-tenant', 'tenantId required');
+      if (typeof gid !== 'string' || !ID_RE.test(gid)) throw new OrgError(400, 'bad-gym', 'invalid gym id');
+      const tid = tenantId.trim();
+      return mutate(o => {
+        const cur = gym(gid);
+        if (cur) {
+          if (cur.tenantId !== tid) throw new OrgError(404, 'no-gym', 'no such gym');
+          if (typeof name === 'string' && name.trim()) cur.name = name.trim().slice(0, 80);
+          if (typeof contact === 'string') cur.contact = contact.slice(0, 200);
+          if (typeof disabled === 'boolean') cur.disabled = disabled;
+          return cur;
+        }
+        const g = {
+          id: gid,
+          name: (typeof name === 'string' && name.trim() ? name.trim() : gid).slice(0, 80),
+          tenantId: tid,
+          contact: typeof contact === 'string' ? contact.slice(0, 200) : '',
+          created: now(),
+          disabled: disabled === true
+        };
+        o.gyms.push(g);
+        return g;
+      });
+    },
+
+    /** Strictly scoped to `tenantId`: upserts tenant gyms, reconciles OIDC-synced staff/memberships,
+     *  and auto-links members to gym leads and trainers with consent records. */
+    syncTenantRoles(uid, { tenantId, gyms = [], trainingRoles = {}, consentLang = 'en' } = {}) {
+      if (typeof tenantId !== 'string' || !tenantId.trim()) return rolesOf(uid);
+      const tid = tenantId.trim();
+      mutate(o => {
+        const inTenant = r => r.tenantId === tid || (r.gymId && gym(r.gymId)?.tenantId === tid);
+        for (const rg of Array.isArray(gyms) ? gyms : []) {
+          if (!rg || typeof rg.id !== 'string' || !ID_RE.test(rg.id)) continue;
+          if (rg.tenantId && rg.tenantId !== tid) continue;
+          const cur = gym(rg.id);
+          if (cur) {
+            if (cur.tenantId !== tid) continue;
+            if (typeof rg.name === 'string' && rg.name.trim()) cur.name = rg.name.trim().slice(0, 80);
+            if (typeof rg.contact === 'string') cur.contact = rg.contact.slice(0, 200);
+            if (typeof rg.disabled === 'boolean') cur.disabled = rg.disabled;
+          } else {
+            o.gyms.push({
+              id: rg.id,
+              name: (typeof rg.name === 'string' && rg.name.trim() ? rg.name.trim() : rg.id).slice(0, 80),
+              tenantId: tid,
+              contact: typeof rg.contact === 'string' ? rg.contact.slice(0, 200) : '',
+              created: now(),
+              disabled: rg.disabled === true
+            });
+          }
+        }
+
+        const wantStaff = new Map();
+        const wantMemberGyms = new Set();
+        const trValid = trainingRoles && typeof trainingRoles === 'object' && (!trainingRoles.tenantId || trainingRoles.tenantId === tid);
+        if (trValid && Array.isArray(trainingRoles.gyms)) {
+          for (const entry of trainingRoles.gyms) {
+            if (!entry || typeof entry.gymId !== 'string' || !ID_RE.test(entry.gymId)) continue;
+            const g = gym(entry.gymId);
+            if (!g || g.tenantId !== tid) continue;
+            if (entry.role === 'lead' || entry.role === 'trainer') {
+              wantStaff.set(`${entry.gymId}|${entry.role}`, {
+                gymId: entry.gymId,
+                role: entry.role,
+                canManageEquipment: !!entry.canManageEquipment,
+                canAssignWorkouts: !!entry.canAssignWorkouts
+              });
+            } else if (entry.role === 'member') {
+              wantMemberGyms.add(entry.gymId);
+            }
+          }
+        }
+
+        const removedTrainerGyms = new Set();
+        for (const s of o.staff) {
+          if (s.userId !== uid || !live(s) || s.source !== 'oidc' || !inTenant(s)) continue;
+          const k = `${s.gymId}|${s.role}`;
+          const want = wantStaff.get(k);
+          if (!want) {
+            s.until = now();
+            if (s.role === 'trainer') removedTrainerGyms.add(s.gymId);
+          } else {
+            s.tenantId = tid;
+            s.canManageEquipment = want.canManageEquipment;
+            s.canAssignWorkouts = want.canAssignWorkouts;
+          }
+        }
+        for (const gid of removedTrainerGyms) {
+          for (const g of o.grants) {
+            if (g.kind === 'trainer' && g.granteeId === uid && g.gymId === gid && g.source === 'oidc' && g.status !== 'ended') {
+              endGrant(o, g, 'oidc');
+            }
+          }
+        }
+        for (const w of wantStaff.values()) {
+          const cur = staffOf(w.gymId, uid, w.role);
+          if (!cur) {
+            o.staff.push({
+              gymId: w.gymId, userId: uid, role: w.role, tenantId: tid,
+              canManageEquipment: w.canManageEquipment, canAssignWorkouts: w.canAssignWorkouts,
+              since: now(), until: null, source: 'oidc'
+            });
+          } else {
+            cur.tenantId = tid;
+            cur.canManageEquipment = w.canManageEquipment;
+            cur.canAssignWorkouts = w.canAssignWorkouts;
+          }
+        }
+
+        for (const m of o.memberships) {
+          if (m.userId !== uid || !live(m) || m.source !== 'oidc' || !inTenant(m)) continue;
+          if (!wantMemberGyms.has(m.gymId)) {
+            m.until = now();
+            for (const g of o.grants) {
+              if (g.memberId === uid && g.gymId === m.gymId && g.source === 'oidc' && g.status !== 'ended') {
+                endGrant(o, g, 'oidc');
+              }
+            }
+          } else {
+            m.tenantId = tid;
+          }
+        }
+        for (const gid of wantMemberGyms) {
+          const cur = membership(gid, uid);
+          if (!cur) o.memberships.push({ gymId: gid, userId: uid, tenantId: tid, since: now(), until: null, source: 'oidc' });
+          else cur.tenantId = tid;
+        }
+
+        const autoLinkMember = (memberId, gid) => {
+          const g = gym(gid);
+          if (!g || g.disabled || g.tenantId !== tid) return;
+          const leadExisting = o.grants.find(x => x.memberId === memberId && x.kind === 'lead' && x.granteeId === gid && (x.status !== 'ended' || x.endedBy === 'member'));
+          if (!leadExisting && LEAD !== 'none') {
+            const ls = leadScopes(LEAD, TRAINER_DEFAULTS);
+            const lead = { id: id('gr_'), memberId, kind: 'lead', granteeId: gid, gymId: gid, tenantId: tid, scopes: ls, status: 'active', source: 'oidc', created: now(), updated: now() };
+            lead.consentId = addConsent(o, consentRecord({ kind: 'lead', memberId, subjectId: lead.id, scopes: ls, lang: consentLang, now: now() })).id;
+            o.grants.push(lead);
+          }
+          const leadGrant = o.grants.find(x => x.memberId === memberId && x.kind === 'lead' && x.granteeId === gid && x.status !== 'ended') || null;
+          for (const s of o.staff) {
+            if (s.gymId !== gid || s.role !== 'trainer' || !live(s) || s.userId === memberId) continue;
+            if (s.tenantId && s.tenantId !== tid) continue;
+            const trExisting = o.grants.find(x => x.memberId === memberId && x.kind === 'trainer' && x.granteeId === s.userId && x.gymId === gid && (x.status !== 'ended' || x.endedBy === 'member'));
+            if (trExisting) continue;
+            const ts = cleanScopes(TRAINER_DEFAULTS);
+            const tr = { id: id('gr_'), memberId, kind: 'trainer', granteeId: s.userId, gymId: gid, tenantId: tid, scopes: ts, status: 'active', source: 'oidc', ...(leadGrant ? { pairId: leadGrant.id } : {}), created: now(), updated: now() };
+            tr.consentId = addConsent(o, consentRecord({ kind: 'trainer', memberId, subjectId: tr.id, scopes: ts, lang: consentLang, now: now() })).id;
+            o.grants.push(tr);
+          }
+        };
+
+        for (const gid of wantMemberGyms) autoLinkMember(uid, gid);
+        for (const w of wantStaff.values()) {
+          if (w.role !== 'trainer') continue;
+          for (const m of o.memberships) {
+            if (m.gymId === w.gymId && live(m) && m.source === 'oidc' && m.userId !== uid && (!m.tenantId || m.tenantId === tid)) {
+              autoLinkMember(m.userId, w.gymId);
+            }
+          }
+        }
+      });
+      return rolesOf(uid, tid);
+    },
+
+    getEquipmentProfile(gymId, tenantId) {
+      const g = gym(gymId);
+      if (!g || g.disabled) return null;
+      if ((tenantId != null && g.tenantId !== tenantId) || (tenantId == null && g.tenantId)) return null;
+      const prof = org.equipmentProfiles?.[gymId] || null;
+      if (!prof) return null;
+      if (tenantId != null && prof.tenantId && prof.tenantId !== tenantId) return null;
+      return structuredClone(prof);
+    },
+
+    setEquipmentProfile(gymId, tenantId, profile, updatedBy) {
+      return mutate(o => {
+        const g = gym(gymId);
+        if (!g || g.disabled) throw new OrgError(404, 'no-gym', 'no such gym');
+        if ((tenantId != null && g.tenantId !== tenantId) || (tenantId == null && g.tenantId)) throw new OrgError(404, 'no-gym', 'no such gym');
+        if (!o.equipmentProfiles || typeof o.equipmentProfiles !== 'object') o.equipmentProfiles = {};
+        const saved = sanitizeEquipmentProfile(gymId, g.tenantId || tenantId || null, profile, updatedBy, now());
+        o.equipmentProfiles[gymId] = saved;
+        return structuredClone(saved);
+      });
+    },
+
+    offboardMemberFromTenant(uid, tenantId) {
+      if (typeof tenantId !== 'string' || !tenantId.trim()) return;
+      const tid = tenantId.trim();
+      mutate(o => {
+        const inTenant = r => r.tenantId === tid || (r.gymId && gym(r.gymId)?.tenantId === tid);
+        for (const m of o.memberships) if (m.userId === uid && live(m) && inTenant(m)) m.until = now();
+        for (const s of o.staff) if (s.userId === uid && live(s) && inTenant(s)) s.until = now();
+        for (const g of o.grants) {
+          if ((g.memberId === uid || g.granteeId === uid) && g.status !== 'ended' && inTenant(g)) {
+            endGrant(o, g, 'offboarded');
+          }
+        }
+      });
+    },
+
+    offboardTenant(tenantId) {
+      if (typeof tenantId !== 'string' || !tenantId.trim()) return;
+      const tid = tenantId.trim();
+      mutate(o => {
+        const gymIds = new Set();
+        for (const g of o.gyms) {
+          if (g.tenantId === tid) {
+            g.disabled = true;
+            g.offboardedAt = now();
+            gymIds.add(g.id);
+          }
+        }
+        const inTenant = r => r.tenantId === tid || (r.gymId && gymIds.has(r.gymId));
+        for (const s of o.staff) if (live(s) && inTenant(s)) s.until = now();
+        for (const m of o.memberships) if (live(m) && inTenant(m)) m.until = now();
+        for (const g of o.grants) if (g.status !== 'ended' && inTenant(g)) endGrant(o, g, 'tenant-offboarded');
+        for (const c of o.codes) if (c.gymId && gymIds.has(c.gymId) && !c.revokedAt) c.revokedAt = now();
+        if (o.equipmentProfiles && typeof o.equipmentProfiles === 'object') {
+          for (const gid of gymIds) delete o.equipmentProfiles[gid];
+        }
+      });
     }
   };
 }

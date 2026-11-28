@@ -56,9 +56,11 @@ export function decide(db, claims, cfg, { inviteOnly = false, normalizeEmail = e
     if (cfg.linkByEmail && claims.email_verified === true && !holder.oidc && !holder.disabled) return { kind: 'link', user: holder };
     return { kind: 'refuse', code: 'link-needed' };
   }
-  // With the groups deciding, being in the group is the invite. Without them, an invite-only
+  // With the groups deciding, being in the group is the invite. Multi-tenant IdP provisioning
+  // (`tenant_id` present) is also explicitly provisioned by the IdP. Without either, an invite-only
   // instance has no way to ask for a code mid-redirect, so a stranger is turned away.
-  if (inviteOnly && !gated(cfg)) return { kind: 'refuse', code: 'invite' };
+  const hasTenantProvisioning = typeof claims.tenant_id === 'string' && !!claims.tenant_id.trim();
+  if (inviteOnly && !gated(cfg) && !hasTenantProvisioning) return { kind: 'refuse', code: 'invite' };
   return { kind: 'create' };
 }
 

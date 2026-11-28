@@ -1,7 +1,7 @@
 // #303: an instance-wide default language, and the browser's, apply only to a copy nobody has
 // picked a language for — never to an existing profile, whose `lang: 'en'` may be a choice.
 import { describe, expect, it } from 'vitest'
-import { matchLocale, autoLang } from './default-lang.js'
+import { matchLocale, autoLang, effectiveLang } from './default-lang.js'
 
 describe('matchLocale', () => {
   it('matches the full tag first, in any case or separator', () => {
@@ -42,5 +42,23 @@ describe('autoLang', () => {
     expect(autoLang(fresh, {}, ['nl-NL', 'de-DE'])).toBe('de')
     expect(autoLang(fresh, {}, ['nl-NL'])).toBe('en')
     expect(autoLang(fresh, { default_lang: 'xx' }, ['fr-FR'])).toBe('fr')
+  })
+})
+
+describe('effectiveLang in embedded mode', () => {
+  it('syncs host localStorage.lang when langAuto is true and preserves explicit choices when false', () => {
+    const storage = new Map([['lang', 'es']])
+    const origLS = globalThis.localStorage
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { getItem: k => storage.get(k) ?? null },
+    })
+    try {
+      expect(effectiveLang({ lang: 'en', langAuto: true }, { embeddedPwa: true, default_lang: 'fr' }, ['en-US'])).toBe('es')
+      expect(effectiveLang({ lang: 'fr', langAuto: false }, { embeddedPwa: true, default_lang: 'en' }, ['es-MX'])).toBe('fr')
+      expect(effectiveLang({ lang: 'en', langAuto: true }, { default_lang: 'de' }, ['es-MX'])).toBe('de')
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: origLS })
+    }
   })
 })

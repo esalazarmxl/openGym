@@ -32,6 +32,7 @@ import { dateLocale } from '../lib/i18n-core.js'
 import { sameWorkout } from '../lib/workout-date.js'
 import { syncMedia } from '../lib/media-sync.js'
 import { useMediaPicker } from '../components/CustomMediaField.jsx'
+import { isFeatureEnabled } from '../lib/feature-flags.js'
 import { CustomThumb, MediaView, useMediaUrl } from '../components/CustomMedia.jsx'
 import { Button } from '../components/ui.jsx'
 import DateField, { datePickerSheet } from '../components/DateField.jsx'
@@ -263,7 +264,8 @@ export default function ProgressPhotos() {
   }
   const user = useStore(s => s.user)
   const config = useStore(s => s.config)
-  const canDay = serverTakesDayPhotos(user, config)
+  const uploadsOn = isFeatureEnabled(config, 'member_media_uploads')
+  const canDay = uploadsOn && serverTakesDayPhotos(user, config)
   // Several photos at once (#557), each with its own day (#940); see AddPhotosSheet.
   const onFiles = async ev => {
     const files = [...(ev.target.files || [])].slice(0, MAX_AT_ONCE)
@@ -305,7 +307,7 @@ export default function ProgressPhotos() {
         : <Button size="sm" variant="tinted" onClick={() => setComparing(true)}>{t('Compare')}</Button>)}
     </div>
 
-    {!comparing && showAdd && <div className="pp-actions">
+    {!comparing && showAdd && uploadsOn && <div className="pp-actions">
       <Button variant="primary" icon="camera" disabled={!canAdd || busy} onClick={openCamera}>{t('Take photo')}</Button>
       <Button variant="tinted" icon="image" disabled={!canAdd || busy} onClick={() => fileRef.current?.click()}>
         {busy ? t('Loading…') : t('Add photos')}

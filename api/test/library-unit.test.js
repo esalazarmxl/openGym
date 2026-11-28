@@ -106,15 +106,22 @@ test('store: ids, catalogue hashes blocked, blocklist kept, files and GC', () =>
 
 test('the real catalogue list blocks every built-in media file (by hash, nothing decoded)', () => {
   const set = loadCatalogueHashes();
-  assert.ok(set.size > 10000, `only ${set.size} catalogue hashes: run node scripts/catalogue/media-hashes.mjs`);
+  assert.ok(set.size >= 500, `only ${set.size} catalogue hashes: run node scripts/catalogue/media-hashes.mjs`);
   const media = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'catalogue', 'media');
   // A handful of files, read as bytes for the checksum only.
   const sample = [];
   for (const sub of ['still', 'clip']) {
     let names = [];
-    try { names = fs.readdirSync(path.join(media, sub)).slice(0, 3); } catch { /* an image without the catalogue */ }
+    try { names = fs.readdirSync(path.join(media, sub)).slice(0, 3); } catch { /* optional pack not present */ }
     for (const n of names) sample.push(path.join(media, sub, n));
   }
+  try {
+    for (const exDir of fs.readdirSync(path.join(media, 'frames')).slice(0, 3)) {
+      const p = path.join(media, 'frames', exDir);
+      for (const n of fs.readdirSync(p).slice(0, 2)) sample.push(path.join(p, n));
+    }
+  } catch { /* frames directory optional */ }
+  assert.ok(sample.length > 0, 'expected at least one catalogue media file to verify checksums');
   for (const f of sample) assert.ok(set.has(crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')), f);
 });
 
